@@ -84,7 +84,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 /// Records every request in the metrics, echoes a request id and writes the access log line.
-async fn observe(State(state): State<AppState>, request: Request, next: Next) -> Response {
+async fn observe(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let start = Instant::now();
     let method = request.method().to_string();
     let path = request.uri().path().to_string();

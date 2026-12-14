@@ -1,15 +1,7 @@
 //! Shared harness for the integration tests: a server with its own database and
 //! blob store, driven through the real router.
 
-use std::{
-    future::Future,
-    path::Path,
-    pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
-};
+use std::{future::Future, path::Path, pin::Pin, sync::Arc};
 
 use axum::{
     Router,
@@ -19,6 +11,7 @@ use axum::{
 use monica_cloud::{
     api::{AppState, router},
     auth::SigningKeys,
+    config::S3Config,
     db::Db,
     ratelimit::Limits,
     storage::Storage,
@@ -43,7 +36,7 @@ impl Api {
     pub fn new(login_per_minute: u32) -> Self {
         let data = tempfile::tempdir().unwrap();
         let db = Db::connect(&test_database_url(data.path())).unwrap();
-        let storage = Storage::new(data.path().join("blobs"), data.path().join("tmp")).unwrap();
+        let storage = test_storage(data.path());
         let state = AppState::new(
             db,
             storage,
@@ -142,21 +135,49 @@ impl Api {
     }
 }
 
-/// A throw-away database for one test: a SQLite file inside `data`, or a newly created
-/// PostgreSQL database when `MONICA_TEST_DATABASE_URL` names a server.
-fn test_database_url(data: &Path) -> String {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let admin = std::env::var("MONICA_TEST_DATABASE_URL").unwrap_or_default();
-    if admin.is_empty() {
-        return data.join("test.sqlite3").to_string_lossy().into_owned();
+/// Blob storage for one test: the local filesystem under `data`, or the bucket named by
+/// `MONICA_TEST_S3_BUCKET` (plus `MONICA_TEST_S3_ENDPOINT`, `MONICA_TEST_S3_ACCESS_KEY_ID`,
+/// `MONICA_TEST_S3_SECRET_ACCESS_KEY`) under a prefix unique to the test.
+fn test_storage(data: &Path) -> Storage {
+    let bucket = std::env::var("MONICA_TEST_S3_BUCKET").unwrap_or_default();
+    if bucket.is_empty() {
+        return Storage::new(data.join("blobs"), data.join("tmp")).unwrap();
     }
-    let name = format!("monica_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-    let mut connection = diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
-    diesel::sql_query(format!("CREATE DATABASE {name}"))
-        .execute(&mut connection)
-        .expect("creating a test database needs CREATE privileges");
-    let (base, _) = admin.rsplit_once('/').unwrap();
-    format!("{base}/{name}")
+    let s3 = |key: &str| std::env::var(key).unwrap_or_default();
+    let base = s3("MONICA_TEST_S3_PREFIX");
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    let prefix = if base.is_empty() { format!("test-{unique}") } else { format!("{base}/test-{unique}") };
+    Storage::s3(&S3Config {
+        bucket,
+        endpoint: Some(s3("MONICA_TEST_S3_ENDPOINT")),
+        region: std::env::var("MONICA_TEST_S3_REGION").ok().filter(|v| !v.is_empty()),
+        access_key_id: s3("MONICA_TEST_S3_ACCESS_KEY_ID"),
+        secret_access_key: s3("MONICA_TEST_S3_SECRET_ACCESS_KEY"),
+        allow_http: true,
+        prefix,
+    })
+    .expect("MONICA_TEST_S3_BUCKET must be reachable")
+}
+
+/// A throw-away database for one test: a SQLite file inside `data`, or, in a PostgreSQL build, a
+/// newly created database on the server named by `MONICA_TEST_DATABASE_URL`.
+fn test_database_url(data: &Path) -> String {
+    #[cfg(not(feature = "postgres"))]
+    return data.join("test.sqlite3").to_string_lossy().into_owned();
+    #[cfg(feature = "postgres")]
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use diesel::Connection;
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let admin = std::env::var("MONICA_TEST_DATABASE_URL").expect("set MONICA_TEST_DATABASE_URL for PostgreSQL test runs");
+        let name = format!("monica_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let mut connection = diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
+        diesel::sql_query(format!("CREATE DATABASE {name}"))
+            .execute(&mut connection)
+            .expect("creating a test database needs CREATE privileges");
+        let (base, _) = admin.rsplit_once('/').unwrap();
+        format!("{base}/{name}")
+    }
 }
 
 /// A request builder for a bodyless request.

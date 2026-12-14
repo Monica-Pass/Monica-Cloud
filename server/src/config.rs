@@ -66,6 +66,24 @@ pub struct Config {
     pub metrics_token: Option<String>,
     /// Log one line per request (method, route, status, duration, user).
     pub access_log: bool,
+
+    /// Blob storage in an S3-compatible bucket; `None` keeps blobs on the local filesystem.
+    pub s3: Option<S3Config>,
+}
+
+/// Settings of the S3-compatible object store that holds attachments and Send files.
+#[derive(Debug, Clone)]
+pub struct S3Config {
+    pub bucket: String,
+    /// Custom endpoint (MinIO, Cloudflare R2, a private network); AWS when unset.
+    pub endpoint: Option<String>,
+    pub region: Option<String>,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    /// Permit plain HTTP to the endpoint; meant for private networks only.
+    pub allow_http: bool,
+    /// Key prefix inside the bucket.
+    pub prefix: String,
 }
 
 impl Config {
@@ -109,6 +127,15 @@ impl Config {
             metrics_enabled: parse_env("METRICS_ENABLED", true),
             metrics_token: get_env("METRICS_TOKEN"),
             access_log: parse_env("ACCESS_LOG", true),
+            s3: get_env("S3_BUCKET").map(|bucket| S3Config {
+                bucket,
+                endpoint: get_env("S3_ENDPOINT"),
+                region: get_env("S3_REGION"),
+                access_key_id: get_env("S3_ACCESS_KEY_ID").unwrap_or_default(),
+                secret_access_key: get_env("S3_SECRET_ACCESS_KEY").unwrap_or_default(),
+                allow_http: parse_env("S3_ALLOW_HTTP", false),
+                prefix: get_env("S3_PREFIX").unwrap_or_else(|| "monica-cloud".into()),
+            }),
         }
     }
 

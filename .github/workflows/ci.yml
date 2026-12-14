@@ -25,10 +25,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # SQLite keeps blobs on disk; the PostgreSQL leg stores them in S3, like a multi-instance deployment.
           - backend: sqlite
+            cargo_features: sqlite
             test_database_url: ""
+            test_bucket: ""
           - backend: postgres
+            cargo_features: postgres
             test_database_url: postgres://monica:monica@127.0.0.1:5432/postgres
+            test_bucket: monica-cloud
     services:
       postgres:
         image: postgres:17-alpine
@@ -43,8 +48,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      minio:
+        image: quay.io/minio/minio:latest
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        ports:
+          - 9000:9000
     env:
       MONICA_TEST_DATABASE_URL: ${{ matrix.test_database_url }}
+      MONICA_TEST_S3_BUCKET: ${{ matrix.test_bucket }}
+      MONICA_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      MONICA_TEST_S3_ACCESS_KEY_ID: minioadmin
+      MONICA_TEST_S3_SECRET_ACCESS_KEY: minioadmin
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -54,6 +70,17 @@ jobs:
         with:
           workspaces: server
           shared-key: server
+      - name: Create test bucket
+        if: matrix.test_bucket != ''
+        run: |
+          for _ in $(seq 1 30); do
+            if docker run --rm --network host --entrypoint sh quay.io/minio/mc:latest \
+              -c "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin >/dev/null && mc mb --ignore-existing local/monica-cloud"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MinIO did not become ready" && exit 1
       - name: Formatting
         working-directory: server
         run: |
@@ -72,10 +99,10 @@ jobs:
           retention-days: 7
       - name: Clippy
         working-directory: server
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked --no-default-features --features ${{ matrix.cargo_features }} -- -D warnings
       - name: Tests
         working-directory: server
-        run: cargo test --locked
+        run: cargo test --locked --no-default-features --features ${{ matrix.cargo_features }}
 
   webui:
     name: webui
@@ -104,8 +131,10 @@ jobs:
       matrix:
         include:
           - backend: sqlite
+            cargo_features: sqlite
             database_url: ""
           - backend: postgres
+            cargo_features: postgres
             database_url: postgres://monica:monica@127.0.0.1:5432/monica_e2e
     services:
       postgres:
@@ -133,7 +162,7 @@ jobs:
           shared-key: server
       - name: Build server
         working-directory: server
-        run: cargo build --locked
+        run: cargo build --locked --no-default-features --features ${{ matrix.cargo_features }}
       - name: Start server
         working-directory: server
         env:
@@ -160,6 +189,20 @@ jobs:
   docker:
     name: docker image
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: monica_docker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
@@ -196,6 +239,26 @@ jobs:
       - name: Container log
         if: always()
         run: docker logs monica-cloud
+      - name: Start container (PostgreSQL build)
+        run: |
+          docker run -d --name monica-cloud-postgres --network host \
+            -e PORT=8081 -e LOGIN_RATELIMIT_PER_MINUTE=200 \
+            -e DATABASE_URL=postgres://monica:monica@127.0.0.1:5432/monica_docker \
+            monica-cloud:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8081/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8081/alive
+          curl -fsS http://127.0.0.1:8081/api/v1/config | grep -q '"version"'
+      - name: Protocol end-to-end test against the PostgreSQL build
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8081
+        run: node scripts/e2e.ts
+      - name: PostgreSQL container log
+        if: always()
+        run: docker logs monica-cloud-postgres
 
   audit:
     name: dependency audit

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Monica Cloud: one image with the server binary and the built WebUI,
+# Monica Cloud: one image with two server binaries (SQLite and PostgreSQL) and the built WebUI,
 # following vaultwarden's single-container layout. Data lives in /data.
 #
 # The runtime stage runs as the unprivileged user `monica` (uid 10001).
@@ -18,7 +18,7 @@ COPY webui/ ./
 RUN npm run build
 
 FROM rust:${RUST_VERSION}-${DEBIAN_VERSION} AS server
-# libpq headers: the binary speaks PostgreSQL as well as SQLite.
+# libpq headers for the PostgreSQL build.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -27,7 +27,11 @@ COPY server/ ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/server/target \
     cargo build --release --locked \
-    && cp target/release/monica-cloud /usr/local/bin/monica-cloud
+    && cp target/release/monica-cloud /usr/local/bin/monica-cloud-sqlite
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/server/target \
+    cargo build --release --locked --no-default-features --features postgres \
+    && cp target/release/monica-cloud /usr/local/bin/monica-cloud-postgres
 
 FROM debian:${DEBIAN_VERSION}-slim
 RUN apt-get update \
@@ -36,7 +40,8 @@ RUN apt-get update \
     && groupadd --system --gid 10001 monica \
     && useradd --system --uid 10001 --gid monica --home-dir /data --no-create-home --shell /usr/sbin/nologin monica
 WORKDIR /app
-COPY --from=server /usr/local/bin/monica-cloud /app/monica-cloud
+COPY --from=server /usr/local/bin/monica-cloud-sqlite /usr/local/bin/monica-cloud-postgres /app/
+COPY docker/entrypoint.sh /app/entrypoint.sh
 COPY --from=webui /src/webui/dist /app/web-vault
 RUN mkdir -p /data && chown monica:monica /data /app/web-vault
 USER monica
@@ -48,7 +53,7 @@ VOLUME /data
 EXPOSE 80
 HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD curl -fsS "http://127.0.0.1:${PORT}/alive" || exit 1
 LABEL org.opencontainers.image.title="Monica Cloud" \
-    org.opencontainers.image.description="Self-hosted zero-knowledge sync server and web vault for Monica Pass" \
+    org.opencontainers.image.description="Zero-knowledge sync server and web vault for Monica Pass (SQLite and PostgreSQL builds)" \
     org.opencontainers.image.source="https://github.com/Monica-Pass/Monica-Cloud" \
     org.opencontainers.image.licenses="AGPL-3.0-only"
-CMD ["/app/monica-cloud"]
+ENTRYPOINT ["/app/entrypoint.sh"]

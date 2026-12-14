@@ -187,7 +187,7 @@ async fn diagnostics(State(state): State<AppState>, _admin: AdminAuth) -> JsonRe
         "version": VERSION,
         "uptimeSeconds": state.started_at.elapsed().as_secs(),
         "serverTime": fmt_date(&crate::util::now()),
-        "database": { "backend": "sqlite", "path": CONFIG.database_url, "sizeBytes": db_bytes },
+        "database": { "backend": crate::db::BACKEND, "path": CONFIG.database_url, "sizeBytes": db_bytes },
         "storage": {
             "dataFolder": CONFIG.data_folder.to_string_lossy(),
             "attachments": attachments,
