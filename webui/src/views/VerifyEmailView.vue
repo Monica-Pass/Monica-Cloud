@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { t } from "../i18n";
-import { client } from "../lib/client";
+import { client } from "../lib/session";
 import { go } from "../lib/router";
 import { errorMessage } from "../lib/ui";
 

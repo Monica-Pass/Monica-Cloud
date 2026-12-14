@@ -28,6 +28,10 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgresql"
 #[cfg(feature = "postgres")]
 const WRITER_LOCK_ID: i64 = 0x4d4f_4e49_4341;
 
+/// Arbitrary key of the PostgreSQL advisory lock that lets one replica at a time run migrations.
+#[cfg(feature = "postgres")]
+const MIGRATION_LOCK_ID: i64 = 0x4d4f_4e49_4342;
+
 /// Name of the compiled-in backend, for the diagnostics endpoint.
 pub const BACKEND: &str = if cfg!(feature = "postgres") {
     "postgres"
@@ -64,13 +68,21 @@ impl Db {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
         {
             use diesel::Connection;
-            let mut conn =
-                Conn::establish(database_url).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+            let mut conn = Conn::establish(database_url)
+                .map_err(|e| format!("cannot open database {database_url}: {e}"))?;
             #[cfg(feature = "sqlite")]
             // WAL mode is persistent; switch once here.
             conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
                 .map_err(|e| format!("cannot enable WAL: {e}"))?;
-            conn.run_pending_migrations(MIGRATIONS).map_err(|e| format!("migration failed: {e}"))?;
+            // Replicas that start during a rollout queue up here, so a migration runs exactly once.
+            #[cfg(feature = "postgres")]
+            diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})")).execute(&mut conn).map_err(|e| format!("migration failed: {e}"))?;
+            let migrated = conn.run_pending_migrations(MIGRATIONS);
+            #[cfg(feature = "postgres")]
+            diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
+                .execute(&mut conn)
+                .map_err(|e| format!("migration failed: {e}"))?;
+            migrated.map_err(|e| format!("migration failed: {e}"))?;
         }
 
         let manager = ConnectionManager::<Conn>::new(database_url);

@@ -7,7 +7,7 @@
  * dependencies, so Node runs this file directly for end-to-end tests.
  */
 
-import { argon2Hash, argon2Init } from "hash-wasm";
+import { argon2id } from "hash-wasm";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -125,26 +125,23 @@ export interface MasterKeys {
   wrapKey: CryptoKey;
 }
 
-/** Argon2id (type 2) with the settings the account was created with. */
-async function argon2id(password: Bytes, salt: Bytes, kdf: Kdf): Promise<Bytes> {
-  await argon2Init();
-  const hash = await argon2Hash({
+/** Argon2id with the settings the account was created with. */
+async function argon2idMasterKey(password: Bytes, salt: Bytes, kdf: Kdf): Promise<Bytes> {
+  return (await argon2id({
     password,
     salt,
-    hashType: 2,
     iterations: kdf.iterations,
     parallelism: kdf.parallelism ?? 1,
     memorySize: kdf.memoryKib ?? 65_536,
     hashLength: 32,
     outputType: "binary"
-  });
-  return hash as Bytes;
+  })) as Bytes;
 }
 
 export async function deriveMasterKeys(email: string, masterPassword: string, kdf: Kdf = PBKDF2_DEFAULT): Promise<MasterKeys> {
   const password = utf8(masterPassword.normalize("NFC"));
   const salt = utf8(normalizeEmail(email));
-  const masterKey = kdf.kdf === KDF_ARGON2ID ? await argon2id(password, salt, kdf) : await pbkdf2(password, salt, kdf.iterations);
+  const masterKey = kdf.kdf === KDF_ARGON2ID ? await argon2idMasterKey(password, salt, kdf) : await pbkdf2(password, salt, kdf.iterations);
   const authHash = b64encode(await pbkdf2(masterKey, password, 1));
   const wrapKey = await importAesKey(await hkdf(masterKey, "monica-cloud/v1/wrap"));
   masterKey.fill(0);

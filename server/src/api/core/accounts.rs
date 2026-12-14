@@ -190,6 +190,8 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
         ..
     } = auth;
     let old_email = user.email.clone();
+    // The closure below takes ownership; the notices sent afterwards need the address too.
+    let previous_email = old_email.clone();
     let user = state
         .db
         .write(move |conn| {
@@ -207,7 +209,7 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
             user.rotate_security_stamp();
             user.save(conn)?;
             Device::delete_all_for_user(conn, &user.uuid)?;
-            Event::new(Some(&user.uuid), &user.email, "account.email_change", &old_email, &ip)
+            Event::new(Some(&user.uuid), &user.email, "account.email_change", &previous_email, &ip)
                 .device(&device_name)
                 .insert(conn)?;
             Ok(user)
@@ -350,7 +352,7 @@ async fn enable_two_factor(
         device_name,
         ..
     } = auth;
-    state
+    let user = state
         .db
         .write(move |conn| {
             user.totp_secret = Some(sealed);
@@ -390,7 +392,7 @@ async fn disable_two_factor(
         device_name,
         ..
     } = auth;
-    state
+    let user = state
         .db
         .write(move |conn| {
             user.totp_secret = None;

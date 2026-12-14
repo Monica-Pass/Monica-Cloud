@@ -5,9 +5,10 @@
  */
 
 import type { MessageKey } from "../i18n";
-import { client, type ItemWrite } from "./client";
+import type { ItemWrite } from "./client";
 import * as mc from "./crypto";
 import { emptyPayload, type CustomField, type ItemPayload } from "./items";
+import { client } from "./session";
 
 const FORMAT = "monica-cloud-export";
 const EXPORT_VERSION = 1;
@@ -22,13 +23,21 @@ export class ImportError extends Error {
   }
 }
 
+/** One item of an import: decrypted content plus where it goes. */
+export interface ImportItem {
+  type: number;
+  folder: string | null;
+  favorite: boolean;
+  payload: ItemPayload;
+}
+
 /** What a file contains, shown for confirmation before anything is uploaded. */
 export interface ImportPreview {
   source: "monica-cloud" | "bitwarden-json" | "bitwarden-csv" | "keepass-csv";
   /** Password-protected files ask for the passphrase before they can be read. */
   needsPassphrase: boolean;
   folders: string[];
-  items: { type: number; folder: string | null; favorite: boolean; payload: ItemPayload }[];
+  items: ImportItem[];
 }
 
 interface PlainExport {
@@ -116,7 +125,7 @@ export async function importVault(preview: ImportPreview, userKey: CryptoKey): P
     const encrypted = await mc.encryptItem(userKey, item.payload);
     records.push({
       ref: String(index),
-      folderRef: item.folder ? (folderRef.get(item.folder) ?? null) : null,
+      ...(item.folder ? { folderRef: folderRef.get(item.folder) ?? undefined } : {}),
       type: item.type,
       key: encrypted.key,
       data: encrypted.data,
@@ -201,7 +210,7 @@ function fromBitwardenJson(items: BitwardenItem[], folders: BitwardenFolder[] | 
 }
 
 /** Maps one Bitwarden item, or returns nothing when it has no content worth importing. */
-function bitwardenItem(entry: BitwardenItem, folder: string | null): ImportPreview["items"] | undefined {
+function bitwardenItem(entry: BitwardenItem, folder: string | null): ImportItem | undefined {
   const payload: ItemPayload = {
     ...emptyPayload(),
     name: entry.name?.trim() || "Untitled",

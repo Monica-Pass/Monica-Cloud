@@ -1,0 +1,91 @@
+{{- if .Values.database.embedded.enabled }}
+# A single PostgreSQL instance for small and medium deployments. Use a managed database
+# (disable this, set DATABASE_URL in `secrets`) when you need automated failover or backups.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "monica-cloud.fullname" . }}-postgres
+  labels:
+    {{- include "monica-cloud.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+  selector:
+    {{- include "monica-cloud.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "monica-cloud.fullname" . }}-postgres
+  labels:
+    {{- include "monica-cloud.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: {{ include "monica-cloud.fullname" . }}-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "monica-cloud.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels:
+        {{- include "monica-cloud.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: {{ .Values.database.embedded.image }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: {{ .Values.database.embedded.username | quote }}
+            - name: POSTGRES_DB
+              value: {{ .Values.database.embedded.database | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" . }}
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U {{ .Values.database.embedded.username }} -d {{ .Values.database.embedded.database }}"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U {{ .Values.database.embedded.username }} -d {{ .Values.database.embedded.database }}"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.database.embedded.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.database.embedded.storage.size }}
+        {{- with .Values.database.embedded.storage.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+{{- end }}

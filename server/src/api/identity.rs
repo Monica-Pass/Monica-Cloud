@@ -109,6 +109,10 @@ async fn register(
     let limits = state.limits;
     state.db.write(move |conn| limits.check(conn, &registration_key)).await?;
 
+    // Read the whole request before any field is moved out of it below.
+    let kdf = data.kdf();
+    kdf.validate()?;
+
     let email = normalize_email(&data.email);
     if !is_valid_email(&email) {
         err!(BadRequest, "invalid email address");
@@ -120,20 +124,17 @@ async fn register(
     if !crypto::is_valid_auth_hash(&data.auth_hash) {
         err!(BadRequest, "authHash must be base64 of 32 bytes");
     }
-    data.kdf().validate()?;
     if !is_enc_string(&data.protected_user_key, 512) {
         err!(BadRequest, "protectedUserKey is not a v1 EncString");
     }
 
     // Servers that can send mail hold the account back until the address is confirmed.
     let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
-    let kdf = data.kdf();
+    let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
     let user = tokio::task::spawn_blocking(move || {
-        let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, verification_token.is_none());
-        if let Some(token) = &verification_token {
-            user.email_verification_hash = Some(crypto::sha256_hex(token.as_bytes()));
-            user.email_verification_sent_at = Some(now());
-        }
+        let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, verification_hash.is_none());
+        user.email_verification_hash = verification_hash;
+        user.email_verification_sent_at = verification_hash.as_ref().map(|_| now());
         user
     })
     .await?;

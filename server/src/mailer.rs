@@ -68,7 +68,7 @@ impl Mailer for SmtpMailer {
         let to: Mailbox = email
             .to
             .parse()
-            .map_err(|_| Error::Internal(format!("{:?} is not a valid email address", email.to)));
+            .map_err(|_| Error::Internal(format!("{:?} is not a valid email address", email.to)))?;
         let message = Message::builder()
             .from(self.from.clone())
             .to(to)

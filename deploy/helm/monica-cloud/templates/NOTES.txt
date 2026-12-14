@@ -1,0 +1,14 @@
+Monica Cloud {{ .Chart.AppVersion }} is installed as {{ include "monica-cloud.fullname" . }}.
+
+  1. Point a hostname at the Service (enable `ingress` or use `kubectl port-forward svc/{{ include "monica-cloud.fullname" . }} 8000:80`).
+  2. Open the web vault and create the first account: it becomes the server owner.
+  3. Set `env.DOMAIN` to the public address so links in verification emails work.
+
+{{- if .Values.database.embedded.enabled }}
+The database runs in the cluster ({{ include "monica-cloud.fullname" . }}-postgres). Back it up with `pg_dump`; see docs/operations.md.
+{{- end }}
+{{- if not (hasKey .Values.env "S3_BUCKET") }}
+{{- if gt (int .Values.replicaCount) 1 }}
+WARNING: {{ .Values.replicaCount }} replicas without S3_BUCKET: attachments are stored per pod and are not shared. Configure S3 storage or run one replica.
+{{- end }}
+{{- end }}
