@@ -4,7 +4,6 @@ use diesel::prelude::*;
 use crate::{
     db::{Conn, schema::rate_limits},
     error::ApiResult,
-    util::now,
 };
 
 /// One counter of the login-style rate limiter (see `ratelimit.rs`).

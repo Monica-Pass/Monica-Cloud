@@ -56,7 +56,20 @@ jobs:
           shared-key: server
       - name: Formatting
         working-directory: server
-        run: cargo fmt --all -- --check
+        run: |
+          if ! cargo fmt --all -- --check; then
+            cargo fmt --all
+            git diff --no-color -- src tests > "$RUNNER_TEMP/fmt.patch"
+            echo "formatting differences written to the fmt.patch artifact"
+            exit 1
+          fi
+      - name: Upload formatting patch
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: fmt-patch-${{ matrix.backend }}
+          path: ${{ runner.temp }}/fmt.patch
+          retention-days: 7
       - name: Clippy
         working-directory: server
         run: cargo clippy --all-targets --locked -- -D warnings

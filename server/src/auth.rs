@@ -3,7 +3,7 @@
 use std::{
     io::ErrorKind,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use axum::{

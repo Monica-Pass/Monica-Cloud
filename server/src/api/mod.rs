@@ -3,7 +3,10 @@ mod core;
 mod identity;
 mod web;
 
-use std::sync::{Arc, Instant, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use axum::{
     Router,

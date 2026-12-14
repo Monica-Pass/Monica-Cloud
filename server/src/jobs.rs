@@ -88,6 +88,7 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
         })
         .await?;
 
+    let stale_uploads = pending.len();
     let mut blobs = trash_blobs;
     blobs.extend(pending);
     state.storage.delete_many(blobs).await;
@@ -96,10 +97,9 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
         Ok(n) => tracing::info!("removed {n} unreferenced blobs"),
         Err(e) => tracing::warn!("blob sweep failed: {e}"),
     }
-    if rate_limits + events + tombstones + trashed + pending.len() > 0 {
+    if rate_limits + events + tombstones + trashed + stale_uploads > 0 {
         tracing::info!(
-            "maintenance: {events} events, {tombstones} tombstones, {trashed} trashed items, {} stale uploads, {rate_limits} expired rate limits removed",
-            pending.len()
+            "maintenance: {events} events, {tombstones} tombstones, {trashed} trashed items, {stale_uploads} stale uploads, {rate_limits} expired rate limits removed"
         );
     }
 

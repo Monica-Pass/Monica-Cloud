@@ -5,8 +5,6 @@
 //! Checks run inside a write transaction; writers are serialised, so the
 //! read-modify-write below cannot race.
 
-use diesel::prelude::*;
-
 use crate::{
     db::{Conn, models::RateLimit},
     error::{ApiResult, Error},
