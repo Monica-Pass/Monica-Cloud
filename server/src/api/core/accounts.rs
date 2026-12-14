@@ -183,6 +183,8 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
 
     let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
+    let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
+    let email_verified = verification_hash.is_none();
     let Auth {
         user,
         ip,
@@ -202,9 +204,9 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
             user.email = new_email;
             user.password_hash = new_hash;
             user.akey = data.new_protected_user_key;
-            user.email_verified = verification_token.is_none();
-            user.email_verification_hash = verification_token.as_ref().map(|t| crypto::sha256_hex(t.as_bytes()));
-            user.email_verification_sent_at = verification_token.as_ref().map(|_| now());
+            user.email_verified = email_verified;
+            user.email_verification_hash = verification_hash;
+            user.email_verification_sent_at = if email_verified { None } else { Some(now()) };
             // Keys are derived from the address, so every other device must log in again.
             user.rotate_security_stamp();
             user.save(conn)?;

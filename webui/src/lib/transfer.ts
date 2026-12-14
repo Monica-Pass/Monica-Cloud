@@ -120,13 +120,14 @@ export async function previewImport(file: File, passphrase: string): Promise<Imp
 /** Encrypts the preview's items and uploads them in batches; returns the number of items. */
 export async function importVault(preview: ImportPreview, userKey: CryptoKey): Promise<number> {
   const folderRef = new Map(preview.folders.map((name, index) => [name, `f${index}`]));
-  const records: (ItemWrite & { ref: string; folderRef?: string | null })[] = [];
+  const records: (ItemWrite & { ref: string; folderRef?: string })[] = [];
   for (const [index, item] of preview.items.entries()) {
     const encrypted = await mc.encryptItem(userKey, item.payload);
     records.push({
       ref: String(index),
-      ...(item.folder ? { folderRef: folderRef.get(item.folder) ?? undefined } : {}),
+      ...(item.folder && folderRef.has(item.folder) ? { folderRef: folderRef.get(item.folder) } : {}),
       type: item.type,
+      folderId: null,
       key: encrypted.key,
       data: encrypted.data,
       favorite: item.favorite,

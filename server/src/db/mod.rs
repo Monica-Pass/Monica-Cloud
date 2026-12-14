@@ -68,15 +68,17 @@ impl Db {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
         {
             use diesel::Connection;
-            let mut conn = Conn::establish(database_url)
-                .map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+            let mut conn =
+                Conn::establish(database_url).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
             #[cfg(feature = "sqlite")]
             // WAL mode is persistent; switch once here.
             conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
                 .map_err(|e| format!("cannot enable WAL: {e}"))?;
             // Replicas that start during a rollout queue up here, so a migration runs exactly once.
             #[cfg(feature = "postgres")]
-            diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})")).execute(&mut conn).map_err(|e| format!("migration failed: {e}"))?;
+            diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
+                .execute(&mut conn)
+                .map_err(|e| format!("migration failed: {e}"))?;
             let migrated = conn.run_pending_migrations(MIGRATIONS);
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
