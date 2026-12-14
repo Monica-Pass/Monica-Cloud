@@ -4,7 +4,7 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use lettre::{
-    AsyncSmtpTransport, Message, Tokio1Executor,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, MultiPart, SinglePart},
     transport::smtp::{
         authentication::Credentials,
@@ -40,9 +40,8 @@ pub struct SmtpMailer {
 
 impl SmtpMailer {
     pub fn new(config: &SmtpConfig) -> Result<Self, Error> {
-        let tls_parameters = || {
-            TlsParameters::new(config.host.clone()).map_err(|e| Error::Internal(format!("smtp TLS settings: {e}")))
-        };
+        let tls_parameters =
+            || TlsParameters::new(config.host.clone()).map_err(|e| Error::Internal(format!("smtp TLS settings: {e}")));
         let builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host).port(config.port);
         let builder = match config.security {
             SmtpSecurity::None => builder.tls(Tls::None),
@@ -66,9 +65,13 @@ impl SmtpMailer {
 
 impl Mailer for SmtpMailer {
     fn send(&self, email: &OutgoingEmail) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + '_>> {
+        let to: Mailbox = email
+            .to
+            .parse()
+            .map_err(|_| Error::Internal(format!("{:?} is not a valid email address", email.to)));
         let message = Message::builder()
             .from(self.from.clone())
-            .to(email.to.clone())
+            .to(to)
             .subject(&email.subject)
             .multipart(
                 MultiPart::alternative()
@@ -111,7 +114,11 @@ fn verification_url(token: &str) -> String {
 
 pub fn verification(to: &str, token: &str, expires_hours: i64) -> OutgoingEmail {
     let url = verification_url(token);
-    let link = if CONFIG.domain.is_empty() { String::new() } else { format!("<p><a href=\"{url}\">Verify email address</a></p>") };
+    let link = if CONFIG.domain.is_empty() {
+        String::new()
+    } else {
+        format!("<p><a href=\"{url}\">Verify email address</a></p>")
+    };
     OutgoingEmail {
         to: to.into(),
         subject: "Verify your email address for Monica Cloud".into(),

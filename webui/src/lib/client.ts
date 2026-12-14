@@ -19,6 +19,9 @@ export interface ServerConfig {
   kdf: number;
   kdfIterations: number;
   attachmentMaxBytes: number;
+  /** The server sends email and holds new accounts until they confirm their address. */
+  emailEnabled: boolean;
+  emailVerificationRequired: boolean;
   features: string[];
 }
 
@@ -29,9 +32,9 @@ export interface Account {
   role: "owner" | "admin" | "user";
 }
 
-export interface Profile extends Account {
-  kdf: number;
-  kdfIterations: number;
+export interface Profile extends Account, mc.KdfJson {
+  emailVerified: boolean;
+  twoFactorEnabled: boolean;
   creationDate: string;
   revisionDate: string;
   lastLoginDate: string | null;
@@ -45,6 +48,8 @@ export interface TokenResponse {
   protectedUserKey: string;
   kdf: number;
   kdfIterations: number;
+  kdfMemoryKib: number | null;
+  kdfParallelism: number | null;
   account: Account;
   deviceId: string;
 }
@@ -176,6 +181,7 @@ export interface RuntimeSettings {
   sendsAllowed: boolean;
   defaultQuotaBytes: number | null;
   eventRetentionDays: number;
+  requireEmailVerification: boolean;
 }
 
 export interface Diagnostics {
@@ -234,6 +240,13 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
     this.current = current;
+  }
+}
+
+/** The account has a second factor; the login must be repeated with an authenticator code. */
+export class TwoFactorRequiredError extends Error {
+  constructor() {
+    super("two_factor_required");
   }
 }
 
@@ -298,41 +311,56 @@ export class MonicaClient {
     return this.request<ServerConfig>("GET", "/config", { auth: false });
   }
 
-  prelogin(email: string) {
-    return this.request<{ kdf: number; kdfIterations: number }>("POST", "/accounts/prelogin", {
-      body: { email },
-      auth: false
-    });
+  async prelogin(email: string): Promise<mc.Kdf> {
+    const json = await this.request<mc.KdfJson>("POST", "/accounts/prelogin", { body: { email }, auth: false });
+    return mc.kdfFromJson(json);
   }
 
   /** Create an account. The master password never leaves this function. */
-  async register(email: string, name: string, masterPassword: string, kdfIterations: number) {
-    const keys = await mc.deriveMasterKeys(email, masterPassword, kdfIterations);
+  async register(email: string, name: string, masterPassword: string, kdf: mc.Kdf = mc.PBKDF2_DEFAULT) {
+    const keys = await mc.deriveMasterKeys(email, masterPassword, kdf);
     const userKey = await mc.generateUserKey();
     const protectedUserKey = await mc.encryptBytes(keys.wrapKey, userKey.raw);
-    return this.request<{ id: string; email: string; role: string }>("POST", "/accounts/register", {
-      auth: false,
-      body: { email, name, authHash: keys.authHash, kdf: mc.KDF_PBKDF2, kdfIterations, protectedUserKey }
-    });
+    return this.request<{ id: string; email: string; role: string; emailVerificationRequired: boolean }>(
+      "POST",
+      "/accounts/register",
+      {
+        auth: false,
+        body: { email, name, authHash: keys.authHash, protectedUserKey, ...mc.kdfToJson(kdf) }
+      }
+    );
   }
 
-  /** Log in and unlock. Returns the decrypted account key, which must stay in memory only. */
-  async login(email: string, masterPassword: string, device: DeviceInfo): Promise<mc.UserKey> {
-    const { kdfIterations } = await this.prelogin(email);
-    const keys = await mc.deriveMasterKeys(email, masterPassword, kdfIterations);
-    const session = await this.request<TokenResponse>("POST", "/auth/token", {
-      auth: false,
-      body: { grantType: "password", email, authHash: keys.authHash, device }
-    });
+  /**
+   * Log in and unlock. Returns the decrypted account key, which must stay in memory only.
+   * Throws `TwoFactorRequiredError` when the account needs an authenticator code; call again
+   * with `twoFactorToken`.
+   */
+  async login(email: string, masterPassword: string, device: DeviceInfo, twoFactorToken?: string): Promise<mc.UserKey> {
+    const kdf = await this.prelogin(email);
+    const keys = await mc.deriveMasterKeys(email, masterPassword, kdf);
+    const session = await this.passwordGrant(keys.authHash, device, twoFactorToken);
     const userKey = await mc.unwrapUserKey(keys.wrapKey, session.protectedUserKey);
     this.setSession(session);
     return userKey;
   }
 
+  private async passwordGrant(authHash: string, device: DeviceInfo, twoFactorToken?: string) {
+    try {
+      return await this.request<TokenResponse>("POST", "/auth/token", {
+        auth: false,
+        body: { grantType: "password", authHash, device, ...(twoFactorToken ? { twoFactorToken } : {}) }
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "two_factor_required") throw new TwoFactorRequiredError();
+      throw error;
+    }
+  }
+
   /** Unlock an existing session (e.g. after a page reload) without a server round trip. */
   async unlock(masterPassword: string): Promise<mc.UserKey> {
     if (!this.session) throw new ApiError(401, "unauthorized", "Not logged in");
-    const keys = await mc.deriveMasterKeys(this.session.account.email, masterPassword, this.session.kdfIterations);
+    const keys = await mc.deriveMasterKeys(this.session.account.email, masterPassword, mc.kdfFromJson(this.session));
     return mc.unwrapUserKey(keys.wrapKey, this.session.protectedUserKey);
   }
 
@@ -382,27 +410,75 @@ export class MonicaClient {
     return this.request<{ revisionDate: string }>("GET", "/accounts/revision-date");
   }
 
-  /** Re-wrap the same userKey under a new master password; all sessions are logged out. */
-  async changePassword(currentPassword: string, newPassword: string, userKey: mc.UserKey, kdfIterations?: number) {
+  /**
+   * Re-wrap the same userKey under a new master password and key derivation; every session is
+   * logged out. `kdf` defaults to the current settings.
+   */
+  async changePassword(currentPassword: string, newPassword: string, userKey: mc.UserKey, kdf: mc.Kdf = mc.kdfFromJson(this.session!)) {
     const email = this.session!.account.email;
-    const current = await mc.deriveMasterKeys(email, currentPassword, this.session!.kdfIterations);
-    const iterations = kdfIterations ?? this.session!.kdfIterations;
-    const next = await mc.deriveMasterKeys(email, newPassword, iterations);
+    const current = await mc.deriveMasterKeys(email, currentPassword, mc.kdfFromJson(this.session!));
+    const next = await mc.deriveMasterKeys(email, newPassword, kdf);
     await this.request("POST", "/accounts/password", {
       body: {
         authHash: current.authHash,
         newAuthHash: next.authHash,
         newProtectedUserKey: await mc.encryptBytes(next.wrapKey, userKey.raw),
-        kdfIterations: iterations
+        ...mc.kdfToJson(kdf)
       }
     });
     this.setSession(null);
   }
 
+  /**
+   * Change the sign-in address. Keys derive from the address, so the same master password is
+   * re-derived for it; every session is logged out.
+   */
+  async changeEmail(currentPassword: string, newEmail: string, userKey: mc.UserKey) {
+    const email = this.session!.account.email;
+    const kdf = mc.kdfFromJson(this.session!);
+    const current = await mc.deriveMasterKeys(email, currentPassword, kdf);
+    const next = await mc.deriveMasterKeys(newEmail, currentPassword, kdf);
+    const profile = await this.request<Profile>("POST", "/accounts/email", {
+      body: {
+        authHash: current.authHash,
+        newEmail,
+        newAuthHash: next.authHash,
+        newProtectedUserKey: await mc.encryptBytes(next.wrapKey, userKey.raw)
+      }
+    });
+    this.setSession(null);
+    return profile;
+  }
+
   async deleteAccount(masterPassword: string) {
-    const keys = await mc.deriveMasterKeys(this.session!.account.email, masterPassword, this.session!.kdfIterations);
+    const keys = await mc.deriveMasterKeys(this.session!.account.email, masterPassword, mc.kdfFromJson(this.session!));
     await this.request("POST", "/accounts/delete", { body: { authHash: keys.authHash } });
     this.setSession(null);
+  }
+
+  // Email verification (public endpoints) ------------------------------------
+
+  verifyEmail(token: string) {
+    return this.request<{ email: string }>("POST", "/accounts/email/verify", { auth: false, body: { token } });
+  }
+
+  resendVerification(email: string) {
+    return this.request("POST", "/accounts/email/resend", { auth: false, body: { email } });
+  }
+
+  // Two-factor authentication ------------------------------------------------
+
+  twoFactorSetup(account: string) {
+    return this.request<{ secret: string; uri: string }>("POST", "/accounts/two-factor/setup", { body: { account } });
+  }
+
+  twoFactorEnable(secret: string, code: string) {
+    return this.request<Profile>("POST", "/accounts/two-factor/enable", { body: { secret, code } });
+  }
+
+  twoFactorDisable(masterPassword: string, code: string) {
+    const keys = mc.deriveMasterKeys(this.session!.account.email, masterPassword, mc.kdfFromJson(this.session!));
+    return keys.then((k) => this.request<Profile>("POST", "/accounts/two-factor/disable", { body: { authHash: k.authHash, code } }));
   }
 
   events(limit = 100, before?: string) {

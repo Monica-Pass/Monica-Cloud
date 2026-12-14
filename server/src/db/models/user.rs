@@ -2,8 +2,10 @@ use chrono::NaiveDateTime;
 use diesel::prelude::*;
 use serde_json::{Value, json};
 
+pub use crate::config::KDF_ARGON2ID;
+
 use crate::{
-    config::{KDF_ARGON2ID, KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2},
+    config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2},
     crypto,
     db::{
         Conn,
@@ -69,7 +71,11 @@ impl Kdf {
                     )));
                 }
             }
-            other => return Err(Error::BadRequest(format!("unsupported kdf {other}; protocol v1 supports PBKDF2-SHA256 (0) and Argon2id (1)"))),
+            other => {
+                return Err(Error::BadRequest(format!(
+                    "unsupported kdf {other}; protocol v1 supports PBKDF2-SHA256 (0) and Argon2id (1)"
+                )));
+            }
         }
         Ok(())
     }
@@ -169,8 +175,10 @@ impl User {
         self.security_stamp = new_uuid();
     }
 
+    /// The owner's view of the account. Key derivation settings are public: they only tell a
+    /// client how to derive keys, never anything that unlocks them on their own.
     pub fn profile_json(&self) -> Value {
-        json!({
+        let mut profile = json!({
             "id": self.uuid,
             "email": self.email,
             "name": self.name,
@@ -180,7 +188,11 @@ impl User {
             "creationDate": fmt_date(&self.created_at),
             "revisionDate": fmt_date(&self.revision_date),
             "lastLoginDate": fmt_opt_date(&self.last_login_at),
-        })
+        });
+        for (key, value) in self.kdf().to_json().as_object().expect("kdf json is an object") {
+            profile[key] = value.clone();
+        }
+        profile
     }
 
     pub fn account_json(&self) -> Value {
@@ -238,7 +250,7 @@ impl User {
         let previous: NaiveDateTime = users::table.find(uuid).select(users::revision_date).first(conn)?;
         let mut next = now();
         if next <= previous {
-            next = previous + Duration::microseconds(1);
+            next = previous + chrono::Duration::microseconds(1);
         }
         diesel::update(users::table.find(uuid)).set(users::revision_date.eq(next)).execute(conn)?;
         Ok(next)

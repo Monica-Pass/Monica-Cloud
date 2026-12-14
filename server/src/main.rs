@@ -6,7 +6,10 @@ use std::{net::SocketAddr, process::exit};
 use tracing_subscriber::EnvFilter;
 
 use monica_cloud::{
-    AppState, CONFIG, VERSION, api, auth, db, jobs, mailer::{Mailer, SmtpMailer}, ratelimit::Limits, storage::Storage,
+    AppState, CONFIG, VERSION, api, auth, db, jobs,
+    mailer::{Mailer, SmtpMailer},
+    ratelimit::Limits,
+    storage::Storage,
 };
 
 #[tokio::main]

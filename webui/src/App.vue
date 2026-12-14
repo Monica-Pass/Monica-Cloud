@@ -15,6 +15,7 @@ import AppShell from "./views/AppShell.vue";
 import AuthView from "./views/AuthView.vue";
 import ReceiveView from "./views/ReceiveView.vue";
 import UnlockView from "./views/UnlockView.vue";
+import VerifyEmailView from "./views/VerifyEmailView.vue";
 
 useThemePreferences();
 onMounted(initSession);
@@ -23,6 +24,7 @@ onMounted(initSession);
 <template>
   <m3e-theme :color="themeColor" :scheme="activeScheme" variant="expressive" motion="expressive" strong-focus class="app-theme">
     <ReceiveView v-if="route.name === 'receive'" :access-id="route.accessId" :send-key="route.key" />
+    <VerifyEmailView v-else-if="route.name === 'verify-email'" :token="route.token" />
     <div v-else-if="sessionState === 'loading'" class="splash">
       <img src="/monica-logo.png" alt="" />
       <m3e-circular-progress-indicator indeterminate></m3e-circular-progress-indicator>

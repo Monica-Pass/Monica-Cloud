@@ -50,6 +50,7 @@ async fn config(State(state): State<AppState>) -> JsonResult {
         "kdfIterations": CONFIG.kdf_iterations_default,
         "attachmentMaxBytes": CONFIG.attachment_max_bytes(),
         "emailVerificationRequired": verification_required(state.mailer.clone()),
+        "emailEnabled": state.mailer.is_some(),
         "features": [
             "items",
             "folders",
@@ -125,7 +126,7 @@ async fn register(
     }
 
     // Servers that can send mail hold the account back until the address is confirmed.
-    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>);
+    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
     let kdf = data.kdf();
     let user = tokio::task::spawn_blocking(move || {
         let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, verification_token.is_none());
@@ -206,6 +207,10 @@ fn token_response(keys: &auth::SigningKeys, user: &User, device: &Device, refres
         "tokenType": "Bearer",
         "refreshToken": refresh_token,
         "protectedUserKey": user.akey,
+        "kdf": user.kdf_type,
+        "kdfIterations": user.kdf_iterations,
+        "kdfMemoryKib": user.kdf_memory,
+        "kdfParallelism": user.kdf_parallelism,
         "account": user.account_json(),
         "deviceId": device.uuid,
     }))
@@ -283,7 +288,9 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
 
     let (user, device, refresh_token, new_device) = state
         .db
-        .write(move |conn| {
+        .write({
+            let ip = ip.clone();
+            move |conn| {
             let existing = Device::find_by_identifier(conn, &user.uuid, &identifier)?;
             let new_device = existing.is_none();
             let mut device = existing.unwrap_or_else(|| Device::new(user.uuid.clone(), identifier));
@@ -302,6 +309,7 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
                 .device(&device.name)
                 .insert(conn)?;
             Ok((user, device, refresh_token, new_device))
+            }
         })
         .await?;
 

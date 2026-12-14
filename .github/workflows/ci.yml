@@ -173,6 +173,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
       - name: Protocol end-to-end test
         working-directory: webui
         env:
@@ -227,6 +231,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
       - name: Protocol end-to-end test against the container
         working-directory: webui
         env:

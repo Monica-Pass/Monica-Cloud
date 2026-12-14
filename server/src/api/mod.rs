@@ -17,7 +17,12 @@ use axum::{
 };
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
-use crate::{CONFIG, auth::SigningKeys, db::Db, error::Error,     mailer::{Mailer, OutgoingEmail},
+use crate::{
+    CONFIG,
+    auth::SigningKeys,
+    db::Db,
+    error::Error,
+    mailer::{Mailer, OutgoingEmail},
     metrics::Metrics,
     ratelimit::Limits,
     storage::Storage,
@@ -41,7 +46,13 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(db: Db, storage: Storage, signing: Arc<SigningKeys>, limits: Limits, mailer: Option<Arc<dyn Mailer>>) -> Self {
+    pub fn new(
+        db: Db,
+        storage: Storage,
+        signing: Arc<SigningKeys>,
+        limits: Limits,
+        mailer: Option<Arc<dyn Mailer>>,
+    ) -> Self {
         Self {
             db,
             storage,

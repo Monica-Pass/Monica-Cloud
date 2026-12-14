@@ -31,8 +31,9 @@ pub fn code(secret: &[u8], time: u64) -> String {
     mac.update(&counter.to_be_bytes());
     let digest = mac.finalize().into_bytes();
     let offset = usize::from(digest[19] & 0x0f);
-    let binary = u32::from_be_bytes([digest[offset] & 0x7f, digest[offset + 1], digest[offset + 2], digest[offset + 3]])
-        % 10u32.pow(DIGITS);
+    let binary =
+        u32::from_be_bytes([digest[offset] & 0x7f, digest[offset + 1], digest[offset + 2], digest[offset + 3]])
+            % 10u32.pow(DIGITS);
     format!("{binary:06}")
 }
 

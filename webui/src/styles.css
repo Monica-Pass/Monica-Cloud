@@ -2035,3 +2035,44 @@ m3e-button.danger {
     gap: 2px;
   }
 }
+
+/* Security settings */
+.settings-card h3 {
+  margin: 20px 0 8px;
+  font-size: 0.95rem;
+}
+.two-factor-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.two-factor-setup .qr {
+  flex: none;
+  width: 168px;
+  height: 168px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #fff;
+}
+.two-factor-setup .qr svg {
+  width: 100%;
+  height: 100%;
+}
+.kdf-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 12px;
+}
+.kdf-options legend {
+  padding: 0 6px;
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.warn {
+  color: var(--md-sys-color-error);
+}

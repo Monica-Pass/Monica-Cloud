@@ -6,6 +6,7 @@
 
 import { computed, ref, shallowRef } from "vue";
 import { ApiError, MonicaClient, type ServerConfig, type TokenResponse } from "./client";
+import * as mc from "./crypto";
 import type { UserKey } from "./crypto";
 
 export type SessionState = "loading" | "offline" | "auth" | "locked" | "unlocked";
@@ -13,7 +14,6 @@ export type SessionState = "loading" | "offline" | "auth" | "locked" | "unlocked
 const SESSION_KEY = "monica.session";
 const DEVICE_KEY = "monica.deviceId";
 const EMAIL_KEY = "monica.lastEmail";
-const AUTO_LOCK_MS = 15 * 60 * 1000;
 
 export const client = new MonicaClient("");
 export const serverConfig = ref<ServerConfig | null>(null);
@@ -22,6 +22,22 @@ export const userKey = shallowRef<UserKey | null>(null);
 export const account = ref(client.session?.account ?? null);
 export const isAdmin = computed(() => account.value?.role === "owner" || account.value?.role === "admin");
 export const lastEmail = ref(safeGet(localStorage, EMAIL_KEY) ?? "");
+
+/** Minutes of inactivity before the vault locks; persisted per browser. */
+export const vaultTimeout = ref(readTimeout());
+const TIMEOUT_KEY = "monica.vaultTimeout";
+export const timeoutOptions = [1, 5, 15, 30, 60, 240];
+
+function readTimeout(): number {
+  const stored = Number(safeGet(localStorage, TIMEOUT_KEY));
+  return timeoutOptions.includes(stored) ? stored : 15;
+}
+
+export function setVaultTimeout(minutes: number) {
+  vaultTimeout.value = minutes;
+  safeSet(localStorage, TIMEOUT_KEY, String(minutes));
+  touch();
+}
 
 const lockListeners: (() => void)[] = [];
 
@@ -75,19 +91,28 @@ function deviceInfo() {
   return { identifier, name: [browser, os].filter(Boolean).join(" · "), type: "web" as const, appVersion: "webui" };
 }
 
-export async function login(email: string, password: string) {
-  userKey.value = await client.login(email.trim(), password, deviceInfo());
+/** Log in and unlock. With a second factor, the first call throws `TwoFactorRequiredError`. */
+export async function login(email: string, password: string, twoFactorToken?: string) {
+  userKey.value = await client.login(email.trim(), password, deviceInfo(), twoFactorToken);
   lastEmail.value = email.trim();
   safeSet(localStorage, EMAIL_KEY, lastEmail.value);
   sessionState.value = "unlocked";
   touch();
 }
 
+/**
+ * Create an account and unlock it. When the server verifies email addresses first, the account
+ * is created but not signed in; the caller shows the confirmation screen instead.
+ */
 export async function register(email: string, name: string, password: string) {
-  const iterations = serverConfig.value?.kdfIterations ?? 600_000;
-  await client.register(email.trim(), name.trim(), password, iterations);
+  const config = serverConfig.value;
+  const kdf = config ? mc.kdfFromJson(config) : mc.PBKDF2_DEFAULT;
+  const { emailVerificationRequired } = await client.register(email.trim(), name.trim(), password, kdf);
+  lastEmail.value = email.trim();
+  safeSet(localStorage, EMAIL_KEY, lastEmail.value);
   serverConfig.value = await client.config();
-  await login(email, password);
+  if (!emailVerificationRequired) await login(email, password);
+  return emailVerificationRequired;
 }
 
 export async function unlock(password: string) {
@@ -146,7 +171,7 @@ for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   window.addEventListener(event, touch, { passive: true });
 }
 window.setInterval(() => {
-  if (sessionState.value === "unlocked" && Date.now() - lastActivity > AUTO_LOCK_MS) lock();
+  if (sessionState.value === "unlocked" && Date.now() - lastActivity > vaultTimeout.value * 60_000) lock();
 }, 30_000);
 
 // Storage access can throw in private mode or when site data is blocked.

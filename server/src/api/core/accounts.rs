@@ -182,7 +182,7 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     }
     let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
 
-    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>);
+    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
     let Auth {
         user,
         ip,
@@ -330,8 +330,13 @@ struct TwoFactorData {
     code: String,
 }
 
-async fn enable_two_factor(State(state): State<AppState>, auth: Auth, ApiJson(data): ApiJson<TwoFactorData>) -> JsonResult {
-    let secret = totp::decode_secret(&data.secret).ok_or_else(|| Error::BadRequest("secret is not valid base32".into()))?;
+async fn enable_two_factor(
+    State(state): State<AppState>,
+    auth: Auth,
+    ApiJson(data): ApiJson<TwoFactorData>,
+) -> JsonResult {
+    let secret =
+        totp::decode_secret(&data.secret).ok_or_else(|| Error::BadRequest("secret is not valid base32".into()))?;
     if secret.len() < 10 {
         err!(BadRequest, "secret is too short");
     }
@@ -353,7 +358,7 @@ async fn enable_two_factor(State(state): State<AppState>, auth: Auth, ApiJson(da
             Event::new(Some(&user.uuid), &user.email, "account.two_factor_enable", &user.uuid, &ip)
                 .device(&device_name)
                 .insert(conn)?;
-            Ok(())
+            Ok(user)
         })
         .await?;
     Ok(Json(user.profile_json()))
@@ -393,7 +398,7 @@ async fn disable_two_factor(
             Event::new(Some(&user.uuid), &user.email, "account.two_factor_disable", &user.uuid, &ip)
                 .device(&device_name)
                 .insert(conn)?;
-            Ok(())
+            Ok(user)
         })
         .await?;
     Ok(Json(user.profile_json()))
