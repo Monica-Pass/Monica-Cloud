@@ -17,6 +17,12 @@ diesel::table! {
         created_at -> Timestamp,
         updated_at -> Timestamp,
         last_login_at -> Nullable<Timestamp>,
+        email_verified -> Bool,
+        email_verification_hash -> Nullable<Text>,
+        email_verification_sent_at -> Nullable<Timestamp>,
+        totp_secret -> Nullable<Text>,
+        kdf_memory -> Nullable<Integer>,
+        kdf_parallelism -> Nullable<Integer>,
     }
 }
 

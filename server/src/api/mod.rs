@@ -17,7 +17,11 @@ use axum::{
 };
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
-use crate::{CONFIG, auth::SigningKeys, db::Db, error::Error, metrics::Metrics, ratelimit::Limits, storage::Storage};
+use crate::{CONFIG, auth::SigningKeys, db::Db, error::Error,     mailer::{Mailer, OutgoingEmail},
+    metrics::Metrics,
+    ratelimit::Limits,
+    storage::Storage,
+};
 
 pub use self::core::purge_expired_sends;
 
@@ -30,19 +34,28 @@ pub struct AppState {
     pub signing: Arc<SigningKeys>,
     pub limits: Limits,
     pub metrics: Arc<Metrics>,
+    /// Sends verification and sign-in emails; `None` when SMTP is not configured, which turns
+    /// every email feature off.
+    pub mailer: Option<Arc<dyn Mailer>>,
     pub started_at: Instant,
 }
 
 impl AppState {
-    pub fn new(db: Db, storage: Storage, signing: Arc<SigningKeys>, limits: Limits) -> Self {
+    pub fn new(db: Db, storage: Storage, signing: Arc<SigningKeys>, limits: Limits, mailer: Option<Arc<dyn Mailer>>) -> Self {
         Self {
             db,
             storage,
             signing,
             limits,
             metrics: Arc::default(),
+            mailer,
             started_at: Instant::now(),
         }
+    }
+
+    /// Queues `email` for background delivery, if email is configured.
+    pub fn send_email(&self, email: OutgoingEmail) {
+        crate::mailer::spawn(self.mailer.clone(), email);
     }
 }
 

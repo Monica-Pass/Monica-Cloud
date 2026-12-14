@@ -13,9 +13,11 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod jobs;
+pub mod mailer;
 pub mod metrics;
 pub mod ratelimit;
 pub mod storage;
+pub mod totp;
 pub mod util;
 
 pub use api::AppState;

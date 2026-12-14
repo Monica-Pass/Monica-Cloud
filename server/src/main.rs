@@ -5,7 +5,9 @@ use std::{net::SocketAddr, process::exit};
 
 use tracing_subscriber::EnvFilter;
 
-use monica_cloud::{AppState, CONFIG, VERSION, api, auth, db, jobs, ratelimit::Limits, storage::Storage};
+use monica_cloud::{
+    AppState, CONFIG, VERSION, api, auth, db, jobs, mailer::{Mailer, SmtpMailer}, ratelimit::Limits, storage::Storage,
+};
 
 #[tokio::main]
 async fn main() {
@@ -29,7 +31,7 @@ async fn main() {
     if let Err(e) = std::fs::create_dir_all(&CONFIG.data_folder) {
         fail(format!("cannot create data folder {}: {e}", CONFIG.data_folder.display()));
     }
-    let signing = match auth::load_signing_keys() {
+    let signing = match auth::SigningKeys::load() {
         Ok(keys) => keys,
         Err(e) => fail(format!("cannot load the token signing key: {e}")),
     };
@@ -39,8 +41,18 @@ async fn main() {
     }
     let storage = Storage::new(CONFIG.blobs_folder(), CONFIG.tmp_folder())
         .unwrap_or_else(|e| fail(format!("cannot prepare blob storage: {e}")));
+    let mailer = match &CONFIG.smtp {
+        Some(config) => match SmtpMailer::new(config) {
+            Ok(mailer) => {
+                tracing::info!("sending email through {}:{}", config.host, config.port);
+                Some(std::sync::Arc::new(mailer) as std::sync::Arc<dyn monica_cloud::mailer::Mailer>)
+            }
+            Err(e) => fail(format!("cannot configure SMTP: {e}")),
+        },
+        None => None,
+    };
 
-    let state = AppState::new(db, storage, signing, Limits::from_config());
+    let state = AppState::new(db, storage, signing, Limits::from_config(), mailer);
     jobs::spawn(state.clone());
 
     let addr = format!("{}:{}", CONFIG.address, CONFIG.port);

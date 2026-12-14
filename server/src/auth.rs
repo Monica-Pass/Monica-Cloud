@@ -6,12 +6,15 @@ use std::{
     sync::Arc,
 };
 
+use aes_gcm::{Aes256Gcm, Nonce, aead::{Aead, KeyInit}};
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{header, request::Parts},
 };
+use data_encoding::BASE64;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     CONFIG,
@@ -33,14 +36,36 @@ const MIN_SECRET_BYTES: usize = 32;
 pub struct SigningKeys {
     encoding: EncodingKey,
     decoding: DecodingKey,
+    /// Encrypts data the server must read back later (second-factor secrets) at rest.
+    sealing: Aes256Gcm,
 }
 
 impl SigningKeys {
     pub fn new(secret: &[u8]) -> Self {
+        // Derive a separate key so the token key never encrypts anything directly.
+        let mut material = secret.to_vec();
+        material.extend_from_slice(b"monica-cloud/v1/seal");
+        let sealing = Aes256Gcm::new_from_slice(&Sha256::digest(&material)).expect("SHA-256 yields a 32-byte key");
         Self {
             encoding: EncodingKey::from_secret(secret),
             decoding: DecodingKey::from_secret(secret),
+            sealing,
         }
+    }
+
+    /// Encrypts `plaintext` with AES-256-GCM; the result is `base64(nonce).base64(ciphertext)`.
+    pub fn seal(&self, plaintext: &[u8]) -> String {
+        let nonce = crate::crypto::random_bytes::<12>();
+        let ciphertext = self.sealing.encrypt(Nonce::from_slice(&nonce), plaintext).expect("AES-GCM encryption cannot fail");
+        format!("{}.{}", BASE64.encode(&nonce), BASE64.encode(&ciphertext))
+    }
+
+    /// Reverses [`Self::seal`]; `None` when the value was tampered with or keyed differently.
+    pub fn open(&self, sealed: &str) -> Option<Vec<u8>> {
+        let (nonce, ciphertext) = sealed.split_once('.')?;
+        let nonce = BASE64.decode(nonce.as_bytes()).ok()?;
+        let ciphertext = BASE64.decode(ciphertext.as_bytes()).ok()?;
+        self.sealing.decrypt(Nonce::from_slice(&nonce), ciphertext.as_slice()).ok()
     }
 
     /// `JWT_SECRET` when configured, else `DATA_FOLDER/jwt.key`, which is created with a random

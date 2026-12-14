@@ -20,6 +20,7 @@ pub static SETTINGS: LazyLock<RwLock<RuntimeSettings>> =
     LazyLock::new(|| RwLock::new(RuntimeSettings::from_config(&CONFIG)));
 
 pub const KDF_PBKDF2: i32 = 0;
+pub const KDF_ARGON2ID: i32 = 1;
 pub const KDF_ITERATIONS_MIN: i32 = 100_000;
 pub const KDF_ITERATIONS_MAX: i32 = 2_000_000;
 
@@ -69,6 +70,48 @@ pub struct Config {
 
     /// Blob storage in an S3-compatible bucket; `None` keeps blobs on the local filesystem.
     pub s3: Option<S3Config>,
+
+    /// SMTP settings (`SMTP_HOST` ...); `None` disables every email feature.
+    pub smtp: Option<SmtpConfig>,
+    /// Default of the admin setting "require email verification" (effective once SMTP is configured).
+    pub require_email_verification: bool,
+}
+
+/// Settings of the SMTP server that sends transactional email.
+#[derive(Debug, Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    /// Empty for relays without authentication.
+    pub username: String,
+    pub password: String,
+    /// The sender address, `Monica Cloud <no-reply@example.com>`.
+    pub from: String,
+    pub security: SmtpSecurity,
+}
+
+/// How the server connects to the SMTP relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpSecurity {
+    /// Upgrade a plain connection with STARTTLS; the usual choice for port 587.
+    StartTls,
+    /// Implicit TLS, the usual choice for port 465.
+    Tls,
+    /// Plain connection, for a trusted relay on a private network.
+    None,
+}
+
+impl std::str::FromStr for SmtpSecurity {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "starttls" => Ok(Self::StartTls),
+            "tls" | "ssl" => Ok(Self::Tls),
+            "none" | "plain" => Ok(Self::None),
+            other => Err(format!("unknown SMTP_SECURITY {other:?}; expected starttls, tls or none")),
+        }
+    }
 }
 
 /// Settings of the S3-compatible object store that holds attachments and Send files.
@@ -136,6 +179,15 @@ impl Config {
                 allow_http: parse_env("S3_ALLOW_HTTP", false),
                 prefix: get_env("S3_PREFIX").unwrap_or_else(|| "monica-cloud".into()),
             }),
+            smtp: get_env("SMTP_HOST").map(|host| SmtpConfig {
+                host,
+                port: parse_env("SMTP_PORT", 587),
+                username: get_env("SMTP_USERNAME").unwrap_or_default(),
+                password: get_env("SMTP_PASSWORD").unwrap_or_default(),
+                from: get_env("SMTP_FROM").unwrap_or_else(|| "Monica Cloud <no-reply@localhost>".into()),
+                security: parse_env("SMTP_SECURITY", SmtpSecurity::StartTls),
+            }),
+            require_email_verification: parse_env("REQUIRE_EMAIL_VERIFICATION", true),
         }
     }
 
@@ -161,6 +213,14 @@ pub struct RuntimeSettings {
     /// `None` means unlimited.
     pub default_quota_bytes: Option<i64>,
     pub event_retention_days: i64,
+    /// New accounts must verify their email address before signing in. Only effective when SMTP
+    /// is configured; the default comes from `REQUIRE_EMAIL_VERIFICATION`.
+    #[serde(default = "default_require_email_verification")]
+    pub require_email_verification: bool,
+}
+
+fn default_require_email_verification() -> bool {
+    true
 }
 
 impl RuntimeSettings {
@@ -170,6 +230,7 @@ impl RuntimeSettings {
             sends_allowed: config.sends_allowed,
             default_quota_bytes: config.user_quota_mb.map(|mb| mb.saturating_mul(1024 * 1024)),
             event_retention_days: config.event_retention_days,
+            require_email_verification: config.require_email_verification,
         }
     }
 

@@ -21,6 +21,10 @@ pub enum Error {
     Conflict(String, Option<Value>),
     PayloadTooLarge(String),
     RateLimited,
+    /// The account has a second factor; the login needs a `twoFactorToken` as well.
+    TwoFactorRequired,
+    /// The account's email address has not been verified yet.
+    EmailNotVerified,
     Internal(String),
 }
 
@@ -53,6 +57,12 @@ impl Error {
             Error::RateLimited => {
                 (StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many attempts, try again later".into())
             }
+            Error::TwoFactorRequired => {
+                (StatusCode::UNAUTHORIZED, "two_factor_required", "two-factor authentication is required".into())
+            }
+            Error::EmailNotVerified => {
+                (StatusCode::FORBIDDEN, "email_not_verified", "verify your email address before signing in".into())
+            }
             Error::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal server error".into()),
         }
     }
@@ -81,6 +91,9 @@ impl IntoResponse for Error {
         let mut body = json!({ "error": code, "message": message });
         if let Error::Conflict(_, Some(current)) = &self {
             body["current"] = current.clone();
+        }
+        if let Error::TwoFactorRequired = &self {
+            body["twoFactorProviders"] = json!(["totp"]);
         }
         let mut response = (status, Json(body)).into_response();
         if status == StatusCode::UNAUTHORIZED {

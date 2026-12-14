@@ -1,9 +1,12 @@
 pub mod models;
 pub mod schema;
 
+use diesel::{
+    Connection,
+    r2d2::{self, ConnectionManager},
+};
 #[cfg(feature = "sqlite")]
 use diesel::{connection::SimpleConnection, r2d2::CustomizeConnection};
-use diesel::{Connection, r2d2::{self, ConnectionManager}};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 
 use crate::error::ApiResult;
@@ -26,7 +29,11 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgresql"
 const WRITER_LOCK_ID: i64 = 0x4d4f_4e49_4341;
 
 /// Name of the compiled-in backend, for the diagnostics endpoint.
-pub const BACKEND: &str = if cfg!(feature = "postgres") { "postgres" } else { "sqlite" };
+pub const BACKEND: &str = if cfg!(feature = "postgres") {
+    "postgres"
+} else {
+    "sqlite"
+};
 
 #[cfg(feature = "sqlite")]
 #[derive(Debug)]
@@ -57,8 +64,8 @@ impl Db {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
         {
             use diesel::Connection;
-            let mut conn = Conn::establish(database_url)
-                .map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+            let mut conn =
+                Conn::establish(database_url).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
             #[cfg(feature = "sqlite")]
             // WAL mode is persistent; switch once here.
             conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
@@ -70,10 +77,10 @@ impl Db {
         let builder = r2d2::Pool::builder().max_size(10);
         #[cfg(feature = "sqlite")]
         let builder = builder.connection_customizer(Box::new(SqlitePragmas));
-        let pool = builder
-            .build(manager)
-            .map_err(|e| format!("cannot open database {database_url}: {e}"))?;
-        Ok(Self { pool })
+        let pool = builder.build(manager).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+        Ok(Self {
+            pool,
+        })
     }
 
     /// Run `f` with a pooled connection on the blocking pool.

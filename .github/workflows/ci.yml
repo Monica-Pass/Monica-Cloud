@@ -73,7 +73,7 @@ jobs:
         if: matrix.test_bucket != ''
         run: |
           for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9090/health > /dev/null; then exit 0; fi
+            if curl -sS -o /dev/null http://127.0.0.1:9090/; then exit 0; fi
             sleep 2
           done
           echo "S3 mock did not become ready" && exit 1

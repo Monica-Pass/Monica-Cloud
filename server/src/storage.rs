@@ -44,10 +44,16 @@ fn check_blob_id(blob_id: &str) -> ApiResult<()> {
 pub enum Storage {
     /// `blobs/<2 hex>/<id>` under `DATA_FOLDER`. Uploads are streamed to `tmp/`, fsynced and
     /// renamed into place.
-    Local { blobs: PathBuf, tmp: PathBuf },
+    Local {
+        blobs: PathBuf,
+        tmp: PathBuf,
+    },
     /// Objects at `<prefix>/<2 hex>/<id>` in an S3-compatible bucket, written through a
     /// multipart upload that is only completed when every declared byte arrived.
-    S3 { store: Arc<dyn ObjectStore>, prefix: String },
+    S3 {
+        store: Arc<dyn ObjectStore>,
+        prefix: String,
+    },
 }
 
 impl Storage {
@@ -59,7 +65,10 @@ impl Storage {
             None => {
                 std::fs::create_dir_all(&blobs)?;
                 std::fs::create_dir_all(&tmp)?;
-                Ok(Self::Local { blobs, tmp })
+                Ok(Self::Local {
+                    blobs,
+                    tmp,
+                })
             }
         }
     }
@@ -86,7 +95,10 @@ impl Storage {
     /// Stream `body` into the blob `blob_id`. The body must be exactly `expected` bytes.
     pub async fn store(&self, blob_id: &str, body: Body, expected: i64) -> ApiResult<()> {
         match self {
-            Storage::Local { blobs, tmp } => {
+            Storage::Local {
+                blobs,
+                tmp,
+            } => {
                 let target = local_path(blobs, blob_id)?;
                 let partial = tmp.join(new_blob_id());
                 let result = store_local(&partial, &target, body, expected).await;
@@ -95,14 +107,20 @@ impl Storage {
                 }
                 result
             }
-            Storage::S3 { store, prefix } => store_s3(store.as_ref(), &object_path(prefix, blob_id)?, body, expected).await,
+            Storage::S3 {
+                store,
+                prefix,
+            } => store_s3(store.as_ref(), &object_path(prefix, blob_id)?, body, expected).await,
         }
     }
 
     /// Open a blob for streaming. Returns the body and its length.
     pub async fn open(&self, blob_id: &str) -> ApiResult<(Body, u64)> {
         match self {
-            Storage::Local { blobs, .. } => {
+            Storage::Local {
+                blobs,
+                ..
+            } => {
                 let path = local_path(blobs, blob_id)?;
                 let file = match fs::File::open(&path).await {
                     Ok(file) => file,
@@ -112,7 +130,10 @@ impl Storage {
                 let len = file.metadata().await?.len();
                 Ok((Body::from_stream(ReaderStream::new(file)), len))
             }
-            Storage::S3 { store, prefix } => {
+            Storage::S3 {
+                store,
+                prefix,
+            } => {
                 let result = store.get(&object_path(prefix, blob_id)?).await.map_err(s3_error)?;
                 let len = result.meta.size;
                 Ok((Body::from_stream(result.into_stream()), len))
@@ -128,11 +149,17 @@ impl Storage {
 
     async fn remove(&self, blob_id: &str) -> ApiResult<()> {
         match self {
-            Storage::Local { blobs, .. } => match fs::remove_file(local_path(blobs, blob_id)?).await {
+            Storage::Local {
+                blobs,
+                ..
+            } => match fs::remove_file(local_path(blobs, blob_id)?).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
                 _ => Ok(()),
             },
-            Storage::S3 { store, prefix } => match store.delete(&object_path(prefix, blob_id)?).await {
+            Storage::S3 {
+                store,
+                prefix,
+            } => match store.delete(&object_path(prefix, blob_id)?).await {
                 Err(e) if !matches!(&e, object_store::Error::NotFound { .. }) => Err(s3_error(e)),
                 _ => Ok(()),
             },
@@ -148,8 +175,14 @@ impl Storage {
     /// Whether the store is usable; part of the readiness probe.
     pub async fn check(&self) -> std::io::Result<()> {
         match self {
-            Storage::Local { blobs, .. } => fs::metadata(blobs).await.map(|_| ()),
-            Storage::S3 { store, prefix } => {
+            Storage::Local {
+                blobs,
+                ..
+            } => fs::metadata(blobs).await.map(|_| ()),
+            Storage::S3 {
+                store,
+                prefix,
+            } => {
                 let first: Option<Result<object_store::ObjectMeta, object_store::Error>> =
                     store.list(Some(&ObjectPath::from(prefix.as_str()))).next().await;
                 match first {
@@ -166,7 +199,10 @@ impl Storage {
     pub async fn sweep(&self, known: &HashSet<String>, grace: Duration) -> std::io::Result<usize> {
         let mut removed = 0;
         match self {
-            Storage::Local { blobs, .. } => {
+            Storage::Local {
+                blobs,
+                ..
+            } => {
                 let mut shards = fs::read_dir(blobs).await?;
                 while let Some(shard) = shards.next_entry().await? {
                     if !shard.file_type().await?.is_dir() {
@@ -185,11 +221,16 @@ impl Storage {
                     }
                 }
             }
-            Storage::S3 { store, prefix } => {
+            Storage::S3 {
+                store,
+                prefix,
+            } => {
                 let mut objects = store.list(Some(&ObjectPath::from(prefix.as_str())));
                 while let Some(object) = objects.next().await {
                     let object = object.map_err(std::io::Error::other)?;
-                    let Some(id) = object.location.filename() else { continue };
+                    let Some(id) = object.location.filename() else {
+                        continue;
+                    };
                     if known.contains(id) || !older_than(object.last_modified, grace) {
                         continue;
                     }
@@ -204,7 +245,11 @@ impl Storage {
 
     /// Remove abandoned partial uploads (local filesystem only).
     pub async fn cleanup_tmp(&self, max_age: Duration) -> std::io::Result<usize> {
-        let Storage::Local { tmp, .. } = self else {
+        let Storage::Local {
+            tmp,
+            ..
+        } = self
+        else {
             return Ok(0);
         };
         let mut removed = 0;
@@ -235,7 +280,10 @@ fn older_than(last_modified: chrono::DateTime<chrono::Utc>, grace: Duration) -> 
 
 fn s3_error(error: object_store::Error) -> Error {
     match error {
-        object_store::Error::NotFound { path, .. } => Error::NotFound(format!("file content is missing ({path})")),
+        object_store::Error::NotFound {
+            path,
+            ..
+        } => Error::NotFound(format!("file content is missing ({path})")),
         other => Error::Internal(format!("object storage: {other}")),
     }
 }

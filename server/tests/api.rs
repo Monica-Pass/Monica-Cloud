@@ -45,13 +45,7 @@ async fn health_metrics_and_request_id() {
     let response = app
         .router
         .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/alive")
-                .header("x-request-id", "client-trace-1")
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(Request::builder().uri("/alive").header("x-request-id", "client-trace-1").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(response.headers()["x-request-id"], "client-trace-1");
@@ -88,16 +82,14 @@ async fn register_login_refresh_logout() {
     assert_eq!(body["full"], true);
     assert_eq!(body["items"], json!([]));
 
-    let (status, body) = app
-        .post_json("/api/v1/auth/token", json!({ "grantType": "refresh_token", "refreshToken": refresh }))
-        .await;
+    let (status, body) =
+        app.post_json("/api/v1/auth/token", json!({ "grantType": "refresh_token", "refreshToken": refresh })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rotated = body["refreshToken"].as_str().unwrap().to_string();
     assert_ne!(rotated, refresh);
 
-    let (status, body) = app
-        .post_json("/api/v1/auth/token", json!({ "grantType": "refresh_token", "refreshToken": refresh }))
-        .await;
+    let (status, body) =
+        app.post_json("/api/v1/auth/token", json!({ "grantType": "refresh_token", "refreshToken": refresh })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "a used refresh token must be rejected: {body}");
 
     let (status, _) = app.post_json("/api/v1/auth/logout", json!({})).token(&access).await;
@@ -124,10 +116,8 @@ async fn items_sync_and_conflict() {
     let app = Api::new(100);
     let access = app.register_and_login("user@example.com").await;
 
-    let (status, body) = app
-        .post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY }))
-        .token(&access)
-        .await;
+    let (status, body) =
+        app.post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY })).token(&access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let id = body["id"].as_str().unwrap().to_string();
     let revision = body["revisionDate"].as_str().unwrap().to_string();
@@ -174,10 +164,8 @@ async fn items_sync_and_conflict() {
 async fn attachment_round_trip() {
     let app = Api::new(100);
     let access = app.register_and_login("user@example.com").await;
-    let (status, body) = app
-        .post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY }))
-        .token(&access)
-        .await;
+    let (status, body) =
+        app.post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY })).token(&access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let item = body["id"].as_str().unwrap().to_string();
 
@@ -195,9 +183,8 @@ async fn attachment_round_trip() {
     let (_, body) = app.get_json("/api/v1/sync", Some(&access)).await;
     assert_eq!(body["items"][0]["attachments"], json!([]));
 
-    let (status, _) = app
-        .put_raw(&format!("/api/v1/items/{item}/attachments/{attachment}"), content.to_vec(), Some(&access))
-        .await;
+    let (status, _) =
+        app.put_raw(&format!("/api/v1/items/{item}/attachments/{attachment}"), content.to_vec(), Some(&access)).await;
     assert_eq!(status, StatusCode::OK);
     let (status, bytes) = app.get_bytes(&format!("/api/v1/items/{item}/attachments/{attachment}"), Some(&access)).await;
     assert_eq!(status, StatusCode::OK);
@@ -212,9 +199,8 @@ async fn attachment_round_trip() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let second = body["id"].as_str().unwrap().to_string();
-    let (status, _) = app
-        .put_raw(&format!("/api/v1/items/{item}/attachments/{second}"), vec![1u8; 10], Some(&access))
-        .await;
+    let (status, _) =
+        app.put_raw(&format!("/api/v1/items/{item}/attachments/{second}"), vec![1u8; 10], Some(&access)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = app.get_bytes(&format!("/api/v1/items/{item}/attachments/{second}"), Some(&access)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -245,21 +231,18 @@ async fn public_send_with_password_and_limit() {
     let access_id = body["accessId"].as_str().unwrap().to_string();
 
     let wrong = BASE64.encode(&[8u8; 32]);
-    let (status, _) = app
-        .post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": wrong }))
-        .await;
+    let (status, _) =
+        app.post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": wrong })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = app.post_json(&format!("/api/v1/public/sends/{access_id}"), json!({})).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, body) = app
-        .post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": password_hash }))
-        .await;
+    let (status, body) =
+        app.post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": password_hash })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["text"], KEY);
     assert!(body.get("notes").is_none(), "owner notes stay private");
-    let (status, _) = app
-        .post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": password_hash }))
-        .await;
+    let (status, _) =
+        app.post_json(&format!("/api/v1/public/sends/{access_id}"), json!({ "passwordHash": password_hash })).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the access limit must be enforced");
 }
 
@@ -275,15 +258,11 @@ async fn admin_endpoints_require_the_admin_role() {
     assert_eq!(status, StatusCode::OK);
     let rows = body["data"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
-    let member_id = rows.iter().find(|row| row["email"] == "member@example.com").unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let member_id =
+        rows.iter().find(|row| row["email"] == "member@example.com").unwrap()["id"].as_str().unwrap().to_string();
 
-    let (status, _) = app
-        .patch_json(&format!("/api/v1/admin/users/{member_id}"), json!({ "enabled": false }))
-        .token(&owner)
-        .await;
+    let (status, _) =
+        app.patch_json(&format!("/api/v1/admin/users/{member_id}"), json!({ "enabled": false })).token(&owner).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app.get_json("/api/v1/accounts/profile", Some(&member)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -295,10 +274,8 @@ async fn maintenance_helpers() {
     let access = app.register_and_login("user@example.com").await;
     let (_, profile) = app.get_json("/api/v1/accounts/profile", Some(&access)).await;
     let user_id = profile["id"].as_str().unwrap().to_string();
-    let (status, body) = app
-        .post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY }))
-        .token(&access)
-        .await;
+    let (status, body) =
+        app.post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY })).token(&access).await;
     assert_eq!(status, StatusCode::OK);
     let id = body["id"].as_str().unwrap().to_string();
     let (status, _) = app.post_json(&format!("/api/v1/items/{id}/trash"), json!({})).token(&access).await;
@@ -307,24 +284,20 @@ async fn maintenance_helpers() {
     // Nothing is purged before the cutoff, everything after it.
     let (purged, _) = app.db.write(|conn| Item::purge_trashed(conn, now())).await.unwrap();
     assert_eq!(purged, 0);
-    let (purged, blobs) = app
-        .db
-        .write(|conn| Item::purge_trashed(conn, now() + chrono::Duration::seconds(1)))
-        .await
-        .unwrap();
+    let (purged, blobs) =
+        app.db.write(|conn| Item::purge_trashed(conn, now() + chrono::Duration::seconds(1))).await.unwrap();
     assert_eq!(purged, 1);
     assert!(blobs.is_empty());
-    let tombstones = app
-        .db
-        .read(|conn| Tombstone::since(conn, &user_id, chrono::NaiveDateTime::UNIX_EPOCH))
-        .await
-        .unwrap();
+    let tombstones =
+        app.db.read(|conn| Tombstone::since(conn, &user_id, chrono::NaiveDateTime::UNIX_EPOCH)).await.unwrap();
     assert_eq!(tombstones.len(), 1);
 
     let lease = now() + chrono::Duration::seconds(60);
     assert!(app.db.write(|conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
     assert!(!app.db.write(|conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
-    assert!(!app.db.write(|conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120))).await.unwrap());
+    assert!(
+        !app.db.write(|conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120))).await.unwrap()
+    );
     // Once the holder's lease is in the past, another instance can take it.
     app.db
         .write(|conn| {
@@ -344,9 +317,185 @@ async fn maintenance_helpers() {
     }
     assert!(app.db.write(|conn| ratelimit::check(conn, &key, 2)).await.is_err());
     // Once the window has passed the counter starts over.
-    app.db
-        .write(|conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120)))
-        .await
-        .unwrap();
+    app.db.write(|conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120))).await.unwrap();
     app.db.write(|conn| ratelimit::check(conn, &key, 2)).await.unwrap();
+}
+
+#[tokio::test]
+async fn email_verification_before_sign_in() {
+    let app = Api::with_mailer(100);
+    let mailbox = app.mailbox.clone().unwrap();
+    let (status, body) = app
+        .post_json(
+            "/api/v1/accounts/register",
+            json!({ "email": "new@example.com", "name": "New", "authHash": PASSWORD_HASH, "kdf": 0, "kdfIterations": 100_000, "protectedUserKey": KEY }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["emailVerificationRequired"], true);
+
+    let (status, body) = app.post_json("/api/v1/auth/token", login("new@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "email_not_verified");
+
+    // A second request inside the resend pause is throttled; unknown addresses answer the same
+    // way as real ones.
+    let (status, _) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": "new@example.com" })).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, _) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": "ghost@example.com" })).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mailbox.wait_for(1).await;
+    assert_eq!(sent[0].subject, "Verify your email address for Monica Cloud");
+    let token = sent[0].text.split("enter this token:\n\n").nth(1).unwrap().lines().next().unwrap().to_string();
+    assert!(token.len() >= 40);
+
+    let (status, _) = app.post_json("/api/v1/accounts/email/verify", json!({ "token": "bogus" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app.post_json("/api/v1/accounts/email/verify", json!({ "token": token })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["email"], "new@example.com");
+
+    let (status, body) = app.post_json("/api/v1/auth/token", login("new@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn sign_in_notice_for_new_devices_only() {
+    let app = Api::with_mailer(100);
+    let mailbox = app.mailbox.clone().unwrap();
+    app.register_and_login("user@example.com").await;
+    let sent = mailbox.wait_for(1).await;
+    assert!(sent[0].subject.contains("New sign-in"), "{}", sent[0].subject);
+    assert!(sent[0].text.contains("Test device"));
+
+    // The same device identifier again is not a new device.
+    let (_, _) = app
+        .post_json(
+            "/api/v1/auth/token",
+            json!({ "grantType": "password", "email": "user@example.com", "authHash": PASSWORD_HASH, "device": device("device-user@example.com") }),
+        )
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(mailbox.sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn two_factor_login() {
+    let app = Api::new(100);
+    let access = app.register_and_login("user@example.com").await;
+    let (status, body) = app
+        .post_json("/api/v1/accounts/two-factor/setup", json!({ "account": "user@example.com" }))
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let encoded = body["secret"].as_str().unwrap().to_string();
+    let secret = monica_cloud::totp::decode_secret(&encoded).unwrap();
+    assert!(body["uri"].as_str().unwrap().starts_with("otpauth://totp/Monica%20Cloud:user%40example.com?secret="));
+    let now = chrono::Utc::now().timestamp().max(0) as u64;
+    let code = monica_cloud::totp::code(&secret, now);
+
+    // The enrolment code must match the secret that is being enrolled.
+    let (status, _) = app
+        .post_json("/api/v1/accounts/two-factor/enable", json!({ "secret": "JBSWY3DPEHPK3PXP", "code": code }))
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post_json("/api/v1/accounts/two-factor/enable", json!({ "secret": encoded, "code": code }))
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["twoFactorEnabled"], true);
+
+    // A new device now needs an authenticator code in addition to the password.
+    let mut attempt = login("user@example.com", PASSWORD_HASH);
+    let (status, body) = app.post_json("/api/v1/auth/token", attempt.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["error"], "two_factor_required");
+    assert_eq!(body["twoFactorProviders"], json!(["totp"]));
+    attempt["twoFactorToken"] = json!(monica_cloud::totp::code(b"another secret", now));
+    let (status, _) = app.post_json("/api/v1/auth/token", attempt.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    attempt["twoFactorToken"] = json!(code);
+    let (status, _) = app.post_json("/api/v1/auth/token", attempt).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Disabling needs the master password and a valid code.
+    let (status, _) = app
+        .post_json(
+            "/api/v1/accounts/two-factor/disable",
+            json!({ "authHash": PASSWORD_HASH, "code": monica_cloud::totp::code(b"another secret", now) }),
+        )
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post_json("/api/v1/accounts/two-factor/disable", json!({ "authHash": PASSWORD_HASH, "code": code }))
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["twoFactorEnabled"], false);
+    let (status, _) = app.post_json("/api/v1/auth/token", login("user@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn argon2id_kdf_round_trip() {
+    let app = Api::new(100);
+    let (status, body) = app
+        .post_json(
+            "/api/v1/accounts/register",
+            json!({ "email": "argon@example.com", "name": "Argon", "authHash": PASSWORD_HASH, "kdf": 1, "kdfIterations": 3, "kdfMemoryKib": 65_536, "kdfParallelism": 4, "protectedUserKey": KEY }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.post_json("/api/v1/accounts/prelogin", json!({ "email": "argon@example.com" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "kdf": 1, "kdfIterations": 3, "kdfMemoryKib": 65_536, "kdfParallelism": 4 }));
+
+    // Parameters outside the accepted ranges are rejected.
+    let (status, _) = app
+        .post_json(
+            "/api/v1/accounts/register",
+            json!({ "email": "weak@example.com", "authHash": PASSWORD_HASH, "kdf": 1, "kdfIterations": 3, "kdfMemoryKib": 1024, "protectedUserKey": KEY }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A password change can switch the key derivation.
+    let access = app.register_and_login("argon@example.com").await;
+    let (status, body) = app
+        .post_json(
+            "/api/v1/accounts/password",
+            json!({ "authHash": PASSWORD_HASH, "newAuthHash": PASSWORD_HASH, "newProtectedUserKey": KEY, "kdf": 0, "kdfIterations": 100_000 }),
+        )
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = app.post_json("/api/v1/accounts/prelogin", json!({ "email": "argon@example.com" })).await;
+    assert_eq!(body, json!({ "kdf": 0, "kdfIterations": 100_000, "kdfMemoryKib": null, "kdfParallelism": null }));
+}
+
+#[tokio::test]
+async fn change_email() {
+    let app = Api::new(100);
+    let access = app.register_and_login("old@example.com").await;
+    let request = json!({ "authHash": PASSWORD_HASH, "newEmail": "New@Example.com", "newAuthHash": PASSWORD_HASH, "newProtectedUserKey": KEY });
+    let (status, _) = app
+        .post_json("/api/v1/accounts/email", json!({ "authHash": "not-the-hash", "newEmail": "new@example.com", "newAuthHash": PASSWORD_HASH, "newProtectedUserKey": KEY }))
+        .token(&access)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app.post_json("/api/v1/accounts/email", request).token(&access).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["email"], "new@example.com");
+
+    // Every other session was revoked and only the new address signs in.
+    let (status, _) = app.get_json("/api/v1/accounts/profile", Some(&access)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = app.post_json("/api/v1/auth/token", login("old@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = app.post_json("/api/v1/auth/token", login("new@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK);
 }

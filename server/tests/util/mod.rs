@@ -1,7 +1,12 @@
 //! Shared harness for the integration tests: a server with its own database and
 //! blob store, driven through the real router.
 
-use std::{future::Future, path::Path, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    path::Path,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Router,
@@ -13,6 +18,8 @@ use monica_cloud::{
     auth::SigningKeys,
     config::S3Config,
     db::Db,
+    error::Error,
+    mailer::{Mailer, OutgoingEmail},
     ratelimit::Limits,
     storage::Storage,
 };
@@ -28,6 +35,8 @@ const BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub struct Api {
     pub router: Router,
     pub db: Db,
+    /// Every email the server sent, when a mailer was installed.
+    pub mailbox: Option<Arc<RecordingMailer>>,
     _data: tempfile::TempDir,
 }
 
@@ -44,10 +53,35 @@ impl Api {
             Limits {
                 login_per_minute,
             },
+            None,
         );
+        Self::finish(state, data, None)
+    }
+
+    /// Like [`Self::new`], with email enabled: accounts must verify their address and receive
+    /// sign-in notices through `mailbox`.
+    pub fn with_mailer(login_per_minute: u32) -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let db = Db::connect(&test_database_url(data.path())).unwrap();
+        let storage = test_storage(data.path());
+        let mailer = Arc::new(RecordingMailer::default());
+        let state = AppState::new(
+            db,
+            storage,
+            Arc::new(SigningKeys::new(&[7u8; 32])),
+            Limits {
+                login_per_minute,
+            },
+            Some(mailer.clone() as Arc<dyn Mailer>),
+        );
+        Self::finish(state, data, Some(mailer))
+    }
+
+    fn finish(state: AppState, data: tempfile::TempDir, mailbox: Option<Arc<RecordingMailer>>) -> Self {
         Self {
             router: router(state),
-            db,
+            db: state.db.clone(),
+            mailbox,
             _data: data,
         }
     }
@@ -135,6 +169,33 @@ impl Api {
     }
 }
 
+/// Keeps every email instead of sending it, so tests can read the tokens inside.
+#[derive(Default)]
+pub struct RecordingMailer {
+    pub sent: Mutex<Vec<OutgoingEmail>>,
+}
+
+impl Mailer for RecordingMailer {
+    fn send(&self, email: &OutgoingEmail) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + '_>> {
+        self.sent.lock().unwrap().push(email.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl RecordingMailer {
+    pub async fn wait_for(&self, count: usize) -> Vec<OutgoingEmail> {
+        // Email is delivered by a background task; give it a moment.
+        for _ in 0..100 {
+            let sent = self.sent.lock().unwrap().clone();
+            if sent.len() >= count {
+                return sent;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        self.sent.lock().unwrap().clone()
+    }
+}
+
 /// Blob storage for one test: the local filesystem under `data`, or the bucket named by
 /// `MONICA_TEST_S3_BUCKET` (plus `MONICA_TEST_S3_ENDPOINT`, `MONICA_TEST_S3_ACCESS_KEY_ID`,
 /// `MONICA_TEST_S3_SECRET_ACCESS_KEY`) under a prefix unique to the test.
@@ -146,7 +207,11 @@ fn test_storage(data: &Path) -> Storage {
     let s3 = |key: &str| std::env::var(key).unwrap_or_default();
     let base = s3("MONICA_TEST_S3_PREFIX");
     let unique = uuid::Uuid::new_v4().simple().to_string();
-    let prefix = if base.is_empty() { format!("test-{unique}") } else { format!("{base}/test-{unique}") };
+    let prefix = if base.is_empty() {
+        format!("test-{unique}")
+    } else {
+        format!("{base}/test-{unique}")
+    };
     Storage::s3(&S3Config {
         bucket,
         endpoint: Some(s3("MONICA_TEST_S3_ENDPOINT")),
@@ -166,12 +231,14 @@ fn test_database_url(data: &Path) -> String {
     return data.join("test.sqlite3").to_string_lossy().into_owned();
     #[cfg(feature = "postgres")]
     {
-        use std::sync::atomic::{AtomicU32, Ordering};
         use diesel::Connection;
+        use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let admin = std::env::var("MONICA_TEST_DATABASE_URL").expect("set MONICA_TEST_DATABASE_URL for PostgreSQL test runs");
+        let admin =
+            std::env::var("MONICA_TEST_DATABASE_URL").expect("set MONICA_TEST_DATABASE_URL for PostgreSQL test runs");
         let name = format!("monica_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let mut connection = diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
+        let mut connection =
+            diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
         diesel::sql_query(format!("CREATE DATABASE {name}"))
             .execute(&mut connection)
             .expect("creating a test database needs CREATE privileges");
