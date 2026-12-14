@@ -3,6 +3,13 @@
 name: dev tools
 
 on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - server/Cargo.toml
+      - webui/package.json
+      - .github/workflows/dev-tools.yml
   workflow_dispatch:
 
 permissions:
