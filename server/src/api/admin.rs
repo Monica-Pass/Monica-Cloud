@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 use super::{AppState, core::EventQuery};
 use crate::{
     CONFIG,
+    VERSION,
     auth::AdminAuth,
-    config::{RuntimeSettings, VERSION},
+    config::RuntimeSettings,
     db::{
         Conn,
         models::{Attachment, Device, Event, Item, ROLE_ADMIN, ROLE_OWNER, ROLE_USER, Send, ServerSettings, User},

@@ -85,6 +85,12 @@ impl Db {
         self.run(move |conn| conn.immediate_transaction::<T, Error, _>(f)).await
     }
 
+    /// (total, idle) connections of the pool, for `/metrics`.
+    pub fn pool_stats(&self) -> (u32, u32) {
+        let state = self.pool.state();
+        (state.connections, state.idle_connections)
+    }
+
     /// Run `f` in a read transaction so it sees one consistent snapshot.
     pub async fn read<T, F>(&self, f: F) -> ApiResult<T>
     where

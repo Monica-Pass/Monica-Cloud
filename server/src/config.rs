@@ -2,7 +2,9 @@
 //!
 //! Static values come from the environment (or a `.env` file). A small set of
 //! values can be changed at runtime from the admin panel; those live in the
-//! `server_settings` table and are cached in [`SETTINGS`].
+//! `server_settings` table and are cached in [`SETTINGS`]. Every instance
+//! reloads that cache periodically (`jobs::spawn`), so admin changes reach all
+//! replicas of a deployment without a restart.
 
 use std::{
     env,
@@ -16,8 +18,6 @@ use serde::{Deserialize, Serialize};
 pub static CONFIG: LazyLock<Config> = LazyLock::new(Config::load);
 pub static SETTINGS: LazyLock<RwLock<RuntimeSettings>> =
     LazyLock::new(|| RwLock::new(RuntimeSettings::from_config(&CONFIG)));
-
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const KDF_PBKDF2: i32 = 0;
 pub const KDF_ITERATIONS_MIN: i32 = 100_000;
@@ -45,13 +45,27 @@ pub struct Config {
     pub access_token_ttl_secs: i64,
     /// A device that has not refreshed its token for this many days must log in again.
     pub refresh_token_days: i64,
-    /// Header that carries the real client IP when running behind a reverse proxy. `none` disables it.
+    /// Header that carries the real client IP when running behind a reverse proxy. `none` uses the
+    /// socket address; set it only when the server is unreachable except through a proxy that
+    /// overwrites the header, otherwise clients can forge it and evade rate limits.
     pub ip_header: Option<String>,
+    /// Login, registration and public Send attempts per minute and per key (IP or account). 0 disables the limit.
     pub login_ratelimit_per_minute: u32,
 
     pub event_retention_days: i64,
     pub tombstone_retention_days: i64,
+    /// Items are deleted permanently after this many days in the trash. 0 keeps them forever.
+    pub trash_retention_days: i64,
     pub log_level: String,
+
+    /// HMAC key for access and download tokens (at least 32 bytes). When unset, `DATA_FOLDER/jwt.key`
+    /// is used; every replica of a deployment must share the same key.
+    pub jwt_secret: Option<String>,
+    pub metrics_enabled: bool,
+    /// When set, `GET /metrics` requires `Authorization: Bearer <token>`.
+    pub metrics_token: Option<String>,
+    /// Log one line per request (method, route, status, duration, user).
+    pub access_log: bool,
 }
 
 impl Config {
@@ -59,7 +73,7 @@ impl Config {
         let data_folder = PathBuf::from(get_env("DATA_FOLDER").unwrap_or_else(|| "data".into()));
         let database_url =
             get_env("DATABASE_URL").unwrap_or_else(|| data_folder.join("db.sqlite3").to_string_lossy().into_owned());
-        let ip_header = get_env("IP_HEADER").unwrap_or_else(|| "X-Real-IP".into());
+        let ip_header = get_env("IP_HEADER").unwrap_or_else(|| "none".into());
 
         Self {
             domain: get_env("DOMAIN").unwrap_or_default().trim_end_matches('/').to_string(),
@@ -88,7 +102,13 @@ impl Config {
 
             event_retention_days: parse_env("EVENT_RETENTION_DAYS", 365),
             tombstone_retention_days: parse_env("TOMBSTONE_RETENTION_DAYS", 180),
+            trash_retention_days: parse_env("TRASH_RETENTION_DAYS", 30),
             log_level: get_env("LOG_LEVEL").unwrap_or_else(|| "info".into()),
+
+            jwt_secret: get_env("JWT_SECRET"),
+            metrics_enabled: parse_env("METRICS_ENABLED", true),
+            metrics_token: get_env("METRICS_TOKEN"),
+            access_log: parse_env("ACCESS_LOG", true),
         }
     }
 

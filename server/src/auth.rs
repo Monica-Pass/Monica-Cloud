@@ -1,8 +1,9 @@
 //! Token issuing and request guards (vaultwarden's `auth.rs` counterpart).
 
 use std::{
+    io::ErrorKind,
     net::{IpAddr, SocketAddr},
-    sync::OnceLock,
+    sync::{Arc, Mutex},
 };
 
 use axum::{
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CONFIG,
-    api::AppState,
+    api::{AppState, RequestContext},
     db::models::{Device, User},
     err,
     error::{ApiResult, Error},
@@ -24,38 +25,80 @@ const ISSUER: &str = "monica-cloud";
 const TYP_ACCESS: &str = "access";
 const TYP_SEND_FILE: &str = "send-file";
 const SEND_FILE_TOKEN_SECS: i64 = 300;
+const MIN_SECRET_BYTES: usize = 32;
 
-static KEYS: OnceLock<(EncodingKey, DecodingKey)> = OnceLock::new();
+/// HMAC key pair used to sign and verify tokens. It lives in [`AppState`] so every replica of a
+/// deployment verifies the tokens issued by the others.
+#[derive(Clone)]
+pub struct SigningKeys {
+    encoding: EncodingKey,
+    decoding: DecodingKey,
+}
 
-/// Load the HMAC signing key from `DATA_FOLDER/jwt.key`, creating it on first start.
-pub fn init_keys() -> std::io::Result<()> {
-    let path = CONFIG.data_folder.join("jwt.key");
-    let secret = match std::fs::read(&path) {
-        Ok(bytes) if bytes.len() >= 32 => bytes,
-        _ => {
-            let bytes = data_encoding::HEXLOWER.encode(&crate::crypto::random_bytes::<64>()).into_bytes();
-            write_private(&path, &bytes)?;
-            bytes
+impl SigningKeys {
+    pub fn new(secret: &[u8]) -> Self {
+        Self {
+            encoding: EncodingKey::from_secret(secret),
+            decoding: DecodingKey::from_secret(secret),
         }
-    };
-    let _ = KEYS.set((EncodingKey::from_secret(&secret), DecodingKey::from_secret(&secret)));
-    Ok(())
+    }
+
+    /// `JWT_SECRET` when configured, else `DATA_FOLDER/jwt.key`, which is created with a random
+    /// key on first start. A key file that exists but is unusable is an error rather than being
+    /// silently replaced: replacing it would invalidate every issued token.
+    pub fn load() -> std::io::Result<Self> {
+        if let Some(secret) = &CONFIG.jwt_secret {
+            if secret.len() < MIN_SECRET_BYTES {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    format!("JWT_SECRET must be at least {MIN_SECRET_BYTES} bytes"),
+                ));
+            }
+            return Ok(Self::new(secret.as_bytes()));
+        }
+
+        let path = CONFIG.data_folder.join("jwt.key");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) if bytes.len() >= MIN_SECRET_BYTES => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let bytes = data_encoding::HEXLOWER.encode(&crate::crypto::random_bytes::<64>()).into_bytes();
+                write_private(&path, &bytes)?;
+                bytes
+            }
+            Err(e) => return Err(e),
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{} is shorter than {MIN_SECRET_BYTES} bytes; move it away to generate a new key", path.display()),
+                ));
+            }
+        };
+        Ok(Self::new(&bytes))
+    }
+
+    fn encode<T: Serialize>(&self, claims: &T) -> String {
+        encode(&Header::new(Algorithm::HS256), claims, &self.encoding).expect("HS256 signing cannot fail")
+    }
+
+    fn decode<T: for<'de> Deserialize<'de>>(&self, token: &str) -> Result<T, Error> {
+        decode::<T>(token, &self.decoding, &validation())
+            .map(|data| data.claims)
+            .map_err(|_| Error::Unauthorized("invalid or expired token".into()))
+    }
 }
 
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(bytes)
-}
-
-fn keys() -> &'static (EncodingKey, DecodingKey) {
-    KEYS.get().expect("auth::init_keys must run before serving requests")
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn validation() -> Validation {
@@ -85,7 +128,7 @@ struct SendFileClaims {
     exp: i64,
 }
 
-pub fn issue_access_token(user: &User, device: &Device) -> String {
+pub fn issue_access_token(keys: &SigningKeys, user: &User, device: &Device) -> String {
     let now = chrono::Utc::now().timestamp();
     let claims = AccessClaims {
         iss: ISSUER.into(),
@@ -96,10 +139,10 @@ pub fn issue_access_token(user: &User, device: &Device) -> String {
         iat: now,
         exp: now + CONFIG.access_token_ttl_secs,
     };
-    encode(&Header::new(Algorithm::HS256), &claims, &keys().0).expect("HS256 signing cannot fail")
+    keys.encode(&claims)
 }
 
-pub fn issue_send_file_token(send_uuid: &str) -> String {
+pub fn issue_send_file_token(keys: &SigningKeys, send_uuid: &str) -> String {
     let now = chrono::Utc::now().timestamp();
     let claims = SendFileClaims {
         iss: ISSUER.into(),
@@ -108,17 +151,16 @@ pub fn issue_send_file_token(send_uuid: &str) -> String {
         iat: now,
         exp: now + SEND_FILE_TOKEN_SECS,
     };
-    encode(&Header::new(Algorithm::HS256), &claims, &keys().0).expect("HS256 signing cannot fail")
+    keys.encode(&claims)
 }
 
 /// Returns the Send id the download token was issued for.
-pub fn verify_send_file_token(token: &str) -> ApiResult<String> {
-    let data = decode::<SendFileClaims>(token, &keys().1, &validation())
-        .map_err(|_| Error::Unauthorized("download link expired".into()))?;
-    if data.claims.typ != TYP_SEND_FILE {
+pub fn verify_send_file_token(keys: &SigningKeys, token: &str) -> ApiResult<String> {
+    let claims: SendFileClaims = keys.decode(token)?;
+    if claims.typ != TYP_SEND_FILE {
         err!(Unauthorized, "invalid download token");
     }
-    Ok(data.claims.sub)
+    Ok(claims.sub)
 }
 
 /// The caller's IP: the configured proxy header when present, else the socket peer.
@@ -161,9 +203,7 @@ impl FromRequestParts<AppState> for Auth {
             .trim()
             .to_string();
 
-        let claims = decode::<AccessClaims>(&token, &keys().1, &validation())
-            .map_err(|_| Error::Unauthorized("invalid or expired token".into()))?
-            .claims;
+        let claims: AccessClaims = state.signing.decode(&token)?;
         if claims.typ != TYP_ACCESS {
             err!(Unauthorized, "invalid token type");
         }
@@ -186,6 +226,10 @@ impl FromRequestParts<AppState> for Auth {
         if !user.enabled {
             err!(Forbidden, "account is disabled");
         }
+        // Record the caller for the access log and metrics.
+        if let Some(context) = parts.extensions.get::<Arc<RequestContext>>() {
+            *context.user.lock().unwrap_or_else(|e| e.into_inner()) = Some(user.uuid.clone());
+        }
         Ok(Auth {
             user,
             device_uuid,
@@ -207,5 +251,19 @@ impl FromRequestParts<AppState> for AdminAuth {
             err!(Forbidden, "administrator role required");
         }
         Ok(AdminAuth(auth))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_verify_only_with_the_signing_key() {
+        let keys = SigningKeys::new(&[7u8; 32]);
+        let token = issue_send_file_token(&keys, "send-1");
+        assert_eq!(verify_send_file_token(&keys, &token).unwrap(), "send-1");
+        assert!(verify_send_file_token(&SigningKeys::new(&[8u8; 32]), &token).is_err());
+        assert!(verify_send_file_token(&keys, "not-a-token").is_err());
     }
 }

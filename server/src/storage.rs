@@ -5,6 +5,7 @@
 //! The bytes are client ciphertext; the server never inspects them.
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     time::{Duration, SystemTime},
 };
@@ -109,6 +110,36 @@ impl Storage {
         for blob_id in blob_ids {
             self.delete(&blob_id).await;
         }
+    }
+
+    /// Whether the store is usable; part of the readiness probe.
+    pub async fn check(&self) -> std::io::Result<()> {
+        tokio::fs::metadata(&self.blobs).await.map(|_| ())
+    }
+
+    /// Delete blobs that no attachment or Send references any more (a crash between a database
+    /// commit and the blob deletion leaves them behind). `known` lists every referenced blob id;
+    /// files younger than `grace` are kept because an upload may still be in flight.
+    pub async fn sweep(&self, known: &HashSet<String>, grace: Duration) -> std::io::Result<usize> {
+        let mut removed = 0;
+        let mut shards = fs::read_dir(&self.blobs).await?;
+        while let Some(shard) = shards.next_entry().await? {
+            if !shard.file_type().await?.is_dir() {
+                continue;
+            }
+            let mut entries = fs::read_dir(shard.path()).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                let id = entry.file_name().to_string_lossy().into_owned();
+                let modified = entry.metadata().await?.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if known.contains(&id) || modified.elapsed().unwrap_or_default() < grace {
+                    continue;
+                }
+                if fs::remove_file(entry.path()).await.is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
     }
 
     /// Remove abandoned partial uploads.

@@ -1,26 +1,31 @@
 //! Serves the WebUI build (`WEB_VAULT_FOLDER`) as a single-page app, like
-//! vaultwarden serves the Bitwarden web vault.
+//! vaultwarden serves the Bitwarden web vault, plus the operational endpoints:
+//! liveness (`/alive`), readiness (`/ready`) and Prometheus metrics (`/metrics`).
 
 use axum::{
     Json, Router,
-    extract::Request,
-    http::{HeaderValue, header},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::get,
 };
 use serde_json::json;
+use subtle::ConstantTimeEq;
 use tower_http::services::{ServeDir, ServeFile};
 
 use super::AppState;
-use crate::{CONFIG, util::fmt_date};
+use crate::{CONFIG, VERSION, db::models::User, error::Error, metrics::Gauge, util::fmt_date};
 
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
                    img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
                    frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 pub fn routes() -> Router<AppState> {
-    let router = Router::new().route("/alive", get(alive));
+    let router = Router::new()
+        .route("/alive", get(alive))
+        .route("/ready", get(ready))
+        .route("/metrics", get(metrics));
     let index = CONFIG.web_vault_folder.join("index.html");
     if CONFIG.web_vault_enabled && index.exists() {
         // Unknown paths fall back to index.html so client-side routes work on reload.
@@ -33,6 +38,63 @@ pub fn routes() -> Router<AppState> {
 
 async fn alive() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok", "time": fmt_date(&crate::util::now()) }))
+}
+
+/// Readiness for orchestrators and load balancers: the database answers and blob storage is usable.
+async fn ready(State(state): State<AppState>) -> Response {
+    let database = state.db.read(User::count).await;
+    let storage = state.storage.check().await;
+    let ready = database.is_ok() && storage.is_ok();
+    let status = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    if !ready {
+        if let Err(e) = &database {
+            tracing::warn!("readiness: database unavailable: {e}");
+        }
+        if let Err(e) = &storage {
+            tracing::warn!("readiness: blob storage unavailable: {e}");
+        }
+    }
+    (
+        status,
+        Json(json!({ "status": if ready { "ready" } else { "unavailable" }, "database": database.is_ok(), "storage": storage.is_ok() })),
+    )
+        .into_response()
+}
+
+async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !CONFIG.metrics_enabled {
+        return Error::NotFound("not found".into()).into_response();
+    }
+    if let Some(expected) = &CONFIG.metrics_token
+        && !bearer_matches(&headers, expected)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"Monica Cloud metrics\""))],
+        )
+            .into_response();
+    }
+    let (connections, idle) = state.db.pool_stats();
+    let text = state.metrics.render(&[
+        Gauge::new("monica_cloud_build_info", "Build information.", 1.0).label("version", VERSION),
+        Gauge::new("monica_cloud_uptime_seconds", "Seconds since the server started.", state.started_at.elapsed().as_secs_f64()),
+        Gauge::new("monica_cloud_db_connections", "Open database pool connections, by state.", idle as f64).label("state", "idle"),
+        Gauge::new("monica_cloud_db_connections", "Open database pool connections, by state.", (connections - idle) as f64)
+            .label("state", "in_use"),
+    ]);
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"))], text).into_response()
+}
+
+fn bearer_matches(headers: &HeaderMap, expected: &str) -> bool {
+    let Some(presented) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    bool::from(presented.as_bytes().ct_eq(expected.as_bytes()))
 }
 
 async fn missing_web_vault() -> impl IntoResponse {

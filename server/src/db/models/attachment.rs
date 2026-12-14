@@ -93,6 +93,11 @@ impl Attachment {
         Ok(attachments::table.filter(attachments::user_uuid.eq(user_uuid)).select(attachments::blob_id).load(conn)?)
     }
 
+    /// Blob ids of every attachment row, uploaded or still pending.
+    pub fn all_blob_ids(conn: &mut Conn) -> ApiResult<Vec<String>> {
+        Ok(attachments::table.select(attachments::blob_id).load(conn)?)
+    }
+
     /// Remove registrations that were never uploaded; returns their blob ids.
     pub fn purge_stale_pending(conn: &mut Conn, older_than: NaiveDateTime) -> ApiResult<Vec<String>> {
         let stale =

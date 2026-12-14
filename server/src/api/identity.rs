@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use super::AppState;
 use crate::{
     CONFIG,
+    VERSION,
     auth::{self, Auth, ClientIp},
-    config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2, RuntimeSettings, VERSION},
+    config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2, RuntimeSettings},
+    ratelimit,
     crypto,
     db::models::{DEVICE_TYPES, Device, Event, ROLE_OWNER, User},
     err,
@@ -90,7 +92,9 @@ async fn register(
     ClientIp(ip): ClientIp,
     ApiJson(data): ApiJson<RegisterData>,
 ) -> JsonResult {
-    state.login_limiter.check(&ip)?;
+    let registration_key = ratelimit::ip_key("register", &ip);
+    let limits = state.limits;
+    state.db.write(move |conn| limits.check(conn, &registration_key)).await?;
 
     let email = normalize_email(&data.email);
     if !is_valid_email(&email) {
@@ -166,9 +170,9 @@ struct DeviceData {
     app_version: Option<String>,
 }
 
-fn token_response(user: &User, device: &Device, refresh_token: String) -> Json<Value> {
+fn token_response(keys: &auth::SigningKeys, user: &User, device: &Device, refresh_token: String) -> Json<Value> {
     Json(json!({
-        "accessToken": auth::issue_access_token(user, device),
+        "accessToken": auth::issue_access_token(keys, user, device),
         "expiresIn": CONFIG.access_token_ttl_secs,
         "tokenType": "Bearer",
         "refreshToken": refresh_token,
@@ -189,11 +193,21 @@ async fn token(State(state): State<AppState>, ClientIp(ip): ClientIp, ApiJson(da
 }
 
 async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonResult {
-    state.login_limiter.check(&ip)?;
-
     let (Some(email), Some(auth_hash), Some(device)) = (data.email, data.auth_hash, data.device) else {
         err!(BadRequest, "email, authHash and device are required");
     };
+    let email = normalize_email(&email);
+    // Per IP and per account, so a password cannot be guessed from many addresses at once.
+    let ip_key = ratelimit::ip_key("login", &ip);
+    let account_key = ratelimit::account_key(&email);
+    let limits = state.limits;
+    state
+        .db
+        .write(move |conn| {
+            limits.check(conn, &ip_key)?;
+            limits.check(conn, &account_key)
+        })
+        .await?;
     let identifier = device.identifier.trim().to_string();
     let device_name = device.name.trim().chars().take(128).collect::<String>();
     let dtype = device.dtype.trim().to_lowercase();
@@ -205,7 +219,6 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
     }
     let app_version = device.app_version.unwrap_or_default().chars().take(64).collect::<String>();
 
-    let email = normalize_email(&email);
     let verified = state
         .db
         .run(move |conn| {
@@ -256,7 +269,7 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
         })
         .await?;
 
-    Ok(token_response(&user, &device, refresh_token))
+    Ok(token_response(&state.signing, &user, &device, refresh_token))
 }
 
 async fn refresh_grant(state: AppState, ip: String, data: TokenData) -> JsonResult {
@@ -288,7 +301,7 @@ async fn refresh_grant(state: AppState, ip: String, data: TokenData) -> JsonResu
         })
         .await?;
 
-    Ok(token_response(&user, &device, refresh_token))
+    Ok(token_response(&state.signing, &user, &device, refresh_token))
 }
 
 async fn logout(State(state): State<AppState>, auth: Auth) -> JsonResult {
