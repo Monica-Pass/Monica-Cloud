@@ -110,7 +110,6 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: ${{ matrix.database_url }}
-      DATA_FOLDER: ${{ runner.temp }}/monica-data
       LOGIN_RATELIMIT_PER_MINUTE: "200"
     steps:
       - uses: actions/checkout@v5
@@ -124,6 +123,8 @@ jobs:
         run: cargo build --locked
       - name: Start server
         working-directory: server
+        env:
+          DATA_FOLDER: ${{ runner.temp }}/monica-data
         run: |
           ./target/debug/monica-cloud > "$RUNNER_TEMP/server.log" 2>&1 &
           for _ in $(seq 1 60); do
