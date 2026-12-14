@@ -146,14 +146,14 @@ impl User {
     /// Bytes of uploaded blobs (attachments + Send files) owned by the user.
     pub fn storage_used(conn: &mut Conn, uuid: &str) -> ApiResult<i64> {
         use diesel::{dsl::sql, sql_types::BigInt};
-        // SUM() over BIGINT maps to Numeric in diesel; COALESCE keeps it an integer on SQLite.
+        // SUM() of a BIGINT is NUMERIC on PostgreSQL; the cast keeps it a 64-bit integer on both backends.
         let attachments: i64 = attachments::table
             .filter(attachments::user_uuid.eq(uuid))
-            .select(sql::<BigInt>("COALESCE(SUM(size), 0)"))
+            .select(sql::<BigInt>("CAST(COALESCE(SUM(size), 0) AS BIGINT)"))
             .first(conn)?;
         let sends: i64 = sends::table
             .filter(sends::user_uuid.eq(uuid))
-            .select(sql::<BigInt>("COALESCE(SUM(size_bytes), 0)"))
+            .select(sql::<BigInt>("CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT)"))
             .first(conn)?;
         Ok(attachments + sends)
     }

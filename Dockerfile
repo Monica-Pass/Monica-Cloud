@@ -18,6 +18,10 @@ COPY webui/ ./
 RUN npm run build
 
 FROM rust:${RUST_VERSION}-${DEBIAN_VERSION} AS server
+# libpq headers: the binary speaks PostgreSQL as well as SQLite.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/server
 COPY server/ ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -27,7 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:${DEBIAN_VERSION}-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl libpq5 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 monica \
     && useradd --system --uid 10001 --gid monica --home-dir /data --no-create-home --shell /usr/sbin/nologin monica

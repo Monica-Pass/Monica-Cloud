@@ -111,7 +111,7 @@ impl Attachment {
         use diesel::{dsl::sql, sql_types::BigInt};
         Ok(attachments::table
             .filter(attachments::uploaded.eq(true))
-            .select((sql::<BigInt>("COUNT(*)"), sql::<BigInt>("COALESCE(SUM(size), 0)")))
+            .select((sql::<BigInt>("COUNT(*)"), sql::<BigInt>("CAST(COALESCE(SUM(size), 0) AS BIGINT)")))
             .first(conn)?)
     }
 }

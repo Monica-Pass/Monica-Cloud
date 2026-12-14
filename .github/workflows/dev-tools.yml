@@ -28,9 +28,9 @@ jobs:
         with:
           workspaces: server
           shared-key: server
-      - name: Resolve dependencies (refreshes Cargo.lock without --locked)
+      - name: Refresh Cargo.lock (latest versions inside the Cargo.toml ranges)
         working-directory: server
-        run: cargo fetch
+        run: cargo update
       - name: Formatting patch
         working-directory: server
         run: |

@@ -1,7 +1,15 @@
 //! Shared harness for the integration tests: a server with its own database and
 //! blob store, driven through the real router.
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    path::Path,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use axum::{
     Router,
@@ -34,8 +42,7 @@ impl Api {
     /// A server with an empty database, a fresh blob store and the given login limit per minute.
     pub fn new(login_per_minute: u32) -> Self {
         let data = tempfile::tempdir().unwrap();
-        let database_url = data.path().join("test.sqlite3").to_string_lossy().into_owned();
-        let db = Db::connect(&database_url).unwrap();
+        let db = Db::connect(&test_database_url(data.path())).unwrap();
         let storage = Storage::new(data.path().join("blobs"), data.path().join("tmp")).unwrap();
         let state = AppState::new(
             db,
@@ -133,6 +140,23 @@ impl Api {
         let bytes = to_bytes(response.into_body(), BODY_LIMIT).await.unwrap();
         (status, headers, bytes.to_vec())
     }
+}
+
+/// A throw-away database for one test: a SQLite file inside `data`, or a newly created
+/// PostgreSQL database when `MONICA_TEST_DATABASE_URL` names a server.
+fn test_database_url(data: &Path) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let admin = std::env::var("MONICA_TEST_DATABASE_URL").unwrap_or_default();
+    if admin.is_empty() {
+        return data.join("test.sqlite3").to_string_lossy().into_owned();
+    }
+    let name = format!("monica_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut connection = diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
+    diesel::sql_query(format!("CREATE DATABASE {name}"))
+        .execute(&mut connection)
+        .expect("creating a test database needs CREATE privileges");
+    let (base, _) = admin.rsplit_once('/').unwrap();
+    format!("{base}/{name}")
 }
 
 /// A request builder for a bodyless request.
