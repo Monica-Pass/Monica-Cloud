@@ -6,9 +6,8 @@
 use std::{collections::HashSet, time::Duration};
 
 use crate::{
-    CONFIG,
+    AppState, CONFIG,
     api::purge_expired_sends,
-    AppState,
     db::models::{Attachment, Event, Item, JobLock, RateLimit, Send, ServerSettings, Tombstone},
     error::ApiResult,
     util::now,
@@ -76,8 +75,11 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
             let events = Event::purge_older_than(conn, event_cutoff)?;
             let tombstones = Tombstone::purge_older_than(conn, tombstone_cutoff)?;
             // Items whose trash date is older than the cutoff; 0 keeps trashed items forever.
-            let (trashed, trash_blobs) =
-                if CONFIG.trash_retention_days > 0 { Item::purge_trashed(conn, trash_cutoff)? } else { (0, Vec::new()) };
+            let (trashed, trash_blobs) = if CONFIG.trash_retention_days > 0 {
+                Item::purge_trashed(conn, trash_cutoff)?
+            } else {
+                (0, Vec::new())
+            };
             let pending = Attachment::purge_stale_pending(conn, pending_cutoff)?;
             let mut blobs = Attachment::all_blob_ids(conn)?;
             blobs.extend(Send::all_blob_ids(conn)?);

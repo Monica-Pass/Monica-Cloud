@@ -92,7 +92,8 @@ impl Item {
     /// Permanently delete items that have been in the trash since `cutoff`. Returns how many
     /// were deleted and the blob ids of their attachments.
     pub fn purge_trashed(conn: &mut Conn, cutoff: chrono::NaiveDateTime) -> ApiResult<(usize, Vec<String>)> {
-        let stale: Vec<Item> = items::table.filter(items::deleted_at.lt(cutoff)).select(Item::as_select()).load(conn)?;
+        let stale: Vec<Item> =
+            items::table.filter(items::deleted_at.lt(cutoff)).select(Item::as_select()).load(conn)?;
         let ids: Vec<String> = stale.iter().map(|item| item.uuid.clone()).collect();
         let blobs = Attachment::blob_ids_for_items(conn, &ids)?;
         for item in &stale {

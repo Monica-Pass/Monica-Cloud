@@ -32,9 +32,7 @@ impl RateLimit {
     }
 
     pub fn bump(conn: &mut Conn, key: &str) -> ApiResult<()> {
-        diesel::update(rate_limits::table.find(key))
-            .set(rate_limits::hits.eq(rate_limits::hits + 1))
-            .execute(conn)?;
+        diesel::update(rate_limits::table.find(key)).set(rate_limits::hits.eq(rate_limits::hits + 1)).execute(conn)?;
         Ok(())
     }
 

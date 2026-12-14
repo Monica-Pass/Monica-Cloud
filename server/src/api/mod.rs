@@ -3,28 +3,18 @@ mod core;
 mod identity;
 mod web;
 
-use std::{
-    sync::{Arc, Instant, Mutex},
-};
+use std::sync::{Arc, Instant, Mutex};
 
 use axum::{
+    Router,
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, header},
     middleware::{self, Next},
     response::Response,
-    Router,
 };
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
-use crate::{
-    CONFIG,
-    auth::SigningKeys,
-    db::Db,
-    error::Error,
-    metrics::Metrics,
-    ratelimit::Limits,
-    storage::Storage,
-};
+use crate::{CONFIG, auth::SigningKeys, db::Db, error::Error, metrics::Metrics, ratelimit::Limits, storage::Storage};
 
 pub use self::core::purge_expired_sends;
 
@@ -99,8 +89,8 @@ async fn observe(State(state): State<AppState>, request: Request, next: Next) ->
         .extensions()
         .get::<MatchedPath>()
         .map_or_else(|| UNMATCHED.to_string(), |matched| matched.as_str().to_string());
-    let request_id = incoming_request_id(request.headers())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let request_id =
+        incoming_request_id(request.headers()).unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     let context = Arc::new(RequestContext::default());
     request.extensions_mut().insert(Arc::clone(&context));
 

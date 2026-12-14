@@ -1,12 +1,7 @@
 //! Prometheus text-format metrics without a metrics dependency: request
 //! counters and latency histograms per route pattern, plus a few gauges.
 
-use std::{
-    collections::BTreeMap,
-    fmt::Write,
-    sync::Mutex,
-    time::Duration,
-};
+use std::{collections::BTreeMap, fmt::Write, sync::Mutex, time::Duration};
 
 const BUCKETS: [f64; 11] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
 
@@ -154,9 +149,17 @@ mod tests {
             Gauge::new("monica_cloud_test_labeled", "labeled", 2.0).label("state", "idle"),
         ]);
         assert!(text.contains("# TYPE monica_cloud_http_requests_total counter"));
-        assert!(text.contains("monica_cloud_http_requests_total{method=\"GET\",route=\"/api/v1/items/{id}\",status=\"200\"} 1"));
-        assert!(text.contains("monica_cloud_http_request_duration_seconds_bucket{route=\"/api/v1/items/{id}\",le=\"0.025\"} 1"));
-        assert!(text.contains("monica_cloud_http_request_duration_seconds_bucket{route=\"/api/v1/items/{id}\",le=\"+Inf\"} 1"));
+        assert!(text.contains(
+            "monica_cloud_http_requests_total{method=\"GET\",route=\"/api/v1/items/{id}\",status=\"200\"} 1"
+        ));
+        assert!(text.contains(
+            "monica_cloud_http_request_duration_seconds_bucket{route=\"/api/v1/items/{id}\",le=\"0.025\"} 1"
+        ));
+        assert!(
+            text.contains(
+                "monica_cloud_http_request_duration_seconds_bucket{route=\"/api/v1/items/{id}\",le=\"+Inf\"} 1"
+            )
+        );
         assert!(text.ends_with("monica_cloud_http_request_duration_seconds_count{route=\"/api/v1/sends\"} 1\n"));
         assert!(text.contains("monica_cloud_test{} 1\n"));
         assert!(text.contains("monica_cloud_test_labeled{state=\"idle\"} 2\n"));

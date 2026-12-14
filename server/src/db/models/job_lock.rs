@@ -20,9 +20,10 @@ pub struct JobLock {
 impl JobLock {
     /// Take the lease on `name` until `until`. Returns false when another holder's lease is still valid.
     pub fn acquire(conn: &mut Conn, name: &str, until: NaiveDateTime) -> ApiResult<bool> {
-        let renewed = diesel::update(job_locks::table.filter(job_locks::name.eq(name)).filter(job_locks::locked_until.lt(now())))
-            .set(job_locks::locked_until.eq(until))
-            .execute(conn)?;
+        let renewed =
+            diesel::update(job_locks::table.filter(job_locks::name.eq(name)).filter(job_locks::locked_until.lt(now())))
+                .set(job_locks::locked_until.eq(until))
+                .execute(conn)?;
         if renewed > 0 {
             return Ok(true);
         }

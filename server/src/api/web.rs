@@ -22,10 +22,7 @@ const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; sty
                    frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 pub fn routes() -> Router<AppState> {
-    let router = Router::new()
-        .route("/alive", get(alive))
-        .route("/ready", get(ready))
-        .route("/metrics", get(metrics));
+    let router = Router::new().route("/alive", get(alive)).route("/ready", get(ready)).route("/metrics", get(metrics));
     let index = CONFIG.web_vault_folder.join("index.html");
     if CONFIG.web_vault_enabled && index.exists() {
         // Unknown paths fall back to index.html so client-side routes work on reload.
@@ -45,7 +42,11 @@ async fn ready(State(state): State<AppState>) -> Response {
     let database = state.db.read(User::count).await;
     let storage = state.storage.check().await;
     let ready = database.is_ok() && storage.is_ok();
-    let status = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
     if !ready {
         if let Err(e) = &database {
             tracing::warn!("readiness: database unavailable: {e}");
@@ -77,12 +78,22 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
     let (connections, idle) = state.db.pool_stats();
     let text = state.metrics.render(&[
         Gauge::new("monica_cloud_build_info", "Build information.", 1.0).label("version", VERSION),
-        Gauge::new("monica_cloud_uptime_seconds", "Seconds since the server started.", state.started_at.elapsed().as_secs_f64()),
-        Gauge::new("monica_cloud_db_connections", "Open database pool connections, by state.", idle as f64).label("state", "idle"),
-        Gauge::new("monica_cloud_db_connections", "Open database pool connections, by state.", (connections - idle) as f64)
-            .label("state", "in_use"),
+        Gauge::new(
+            "monica_cloud_uptime_seconds",
+            "Seconds since the server started.",
+            state.started_at.elapsed().as_secs_f64(),
+        ),
+        Gauge::new("monica_cloud_db_connections", "Open database pool connections, by state.", idle as f64)
+            .label("state", "idle"),
+        Gauge::new(
+            "monica_cloud_db_connections",
+            "Open database pool connections, by state.",
+            (connections - idle) as f64,
+        )
+        .label("state", "in_use"),
     ]);
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"))], text).into_response()
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"))], text)
+        .into_response()
 }
 
 fn bearer_matches(headers: &HeaderMap, expected: &str) -> bool {

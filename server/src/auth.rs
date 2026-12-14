@@ -69,7 +69,10 @@ impl SigningKeys {
             Ok(_) => {
                 return Err(std::io::Error::new(
                     ErrorKind::InvalidData,
-                    format!("{} is shorter than {MIN_SECRET_BYTES} bytes; move it away to generate a new key", path.display()),
+                    format!(
+                        "{} is shorter than {MIN_SECRET_BYTES} bytes; move it away to generate a new key",
+                        path.display()
+                    ),
                 ));
             }
         };

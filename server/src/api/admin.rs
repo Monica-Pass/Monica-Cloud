@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 
 use super::{AppState, core::EventQuery};
 use crate::{
-    CONFIG,
-    VERSION,
+    CONFIG, VERSION,
     auth::AdminAuth,
     config::RuntimeSettings,
     db::{

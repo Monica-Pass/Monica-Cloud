@@ -10,15 +10,14 @@ use serde_json::{Value, json};
 
 use super::AppState;
 use crate::{
-    CONFIG,
-    VERSION,
+    CONFIG, VERSION,
     auth::{self, Auth, ClientIp},
     config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2, RuntimeSettings},
-    ratelimit,
     crypto,
     db::models::{DEVICE_TYPES, Device, Event, ROLE_OWNER, User},
     err,
     error::{ApiJson, JsonResult},
+    ratelimit,
     util::{is_enc_string, is_valid_email, normalize_email, now},
 };
 
