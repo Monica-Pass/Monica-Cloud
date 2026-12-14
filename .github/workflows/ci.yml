@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  server:
+    name: server (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: sqlite
+            test_database_url: ""
+          - backend: postgres
+            test_database_url: postgres://monica:monica@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MONICA_TEST_DATABASE_URL: ${{ matrix.test_database_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: server
+      - name: Formatting
+        working-directory: server
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: server
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        working-directory: server
+        run: cargo test --locked
+
+  webui:
+    name: webui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - working-directory: webui
+        run: npm ci
+      - name: Typecheck
+        working-directory: webui
+        run: npm run typecheck
+      - name: Build
+        working-directory: webui
+        run: npm run build
+
+  e2e:
+    name: e2e (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: sqlite
+            database_url: ""
+          - backend: postgres
+            database_url: postgres://monica:monica@127.0.0.1:5432/monica_e2e
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: monica_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: ${{ matrix.database_url }}
+      DATA_FOLDER: ${{ runner.temp }}/monica-data
+      LOGIN_RATELIMIT_PER_MINUTE: "200"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: server
+      - name: Build server
+        working-directory: server
+        run: cargo build --locked
+      - name: Start server
+        working-directory: server
+        run: |
+          ./target/debug/monica-cloud > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/alive
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Protocol end-to-end test
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8000
+        run: node scripts/e2e.ts
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log"
+
+  docker:
+    name: docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: monica-cloud:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start container
+        run: |
+          docker run -d --name monica-cloud -p 8080:80 -e LOGIN_RATELIMIT_PER_MINUTE=200 monica-cloud:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/alive
+      - name: Container runs as a non-root user
+        run: |
+          user=$(docker inspect -f '{{.Config.User}}' monica-cloud)
+          echo "image user: $user"
+          test -n "$user" && test "$user" != "root"
+      - name: WebUI is served
+        run: curl -fsS http://127.0.0.1:8080/ | grep -qi 'monica'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Protocol end-to-end test against the container
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8080
+        run: node scripts/e2e.ts
+      - name: Container log
+        if: always()
+        run: docker logs monica-cloud
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: npm audit
+        working-directory: webui
+        run: npm audit --audit-level=high

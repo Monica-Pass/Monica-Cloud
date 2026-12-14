@@ -7,6 +7,11 @@ license = "AGPL-3.0-only"
 description = "Self-hosted zero-knowledge sync and backup server for Monica Pass"
 publish = false
 
+# Argon2id is deliberately slow in debug builds (unoptimised Blake2b), which
+# makes tests and the end-to-end test crawl. Optimise just that dependency.
+[profile.dev.package.argon2]
+opt-level = 3
+
 [features]
 default = ["sqlite"]
 # Statically link SQLite, the same choice vaultwarden makes for its `sqlite` feature.
