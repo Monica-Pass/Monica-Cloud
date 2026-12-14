@@ -48,17 +48,16 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      minio:
-        image: quay.io/minio/minio:latest
+      s3:
+        image: adobe/s3mock:latest
         env:
-          MINIO_ROOT_USER: minioadmin
-          MINIO_ROOT_PASSWORD: minioadmin
+          S3MOCK_INITIAL_BUCKETS: monica-cloud
         ports:
-          - 9000:9000
+          - 9090:9090
     env:
       MONICA_TEST_DATABASE_URL: ${{ matrix.test_database_url }}
       MONICA_TEST_S3_BUCKET: ${{ matrix.test_bucket }}
-      MONICA_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      MONICA_TEST_S3_ENDPOINT: http://127.0.0.1:9090
       MONICA_TEST_S3_ACCESS_KEY_ID: minioadmin
       MONICA_TEST_S3_SECRET_ACCESS_KEY: minioadmin
     steps:
@@ -70,17 +69,14 @@ jobs:
         with:
           workspaces: server
           shared-key: server
-      - name: Create test bucket
+      - name: Wait for the S3 mock
         if: matrix.test_bucket != ''
         run: |
           for _ in $(seq 1 30); do
-            if docker run --rm --network host --entrypoint sh quay.io/minio/mc:latest \
-              -c "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin >/dev/null && mc mb --ignore-existing local/monica-cloud"; then
-              exit 0
-            fi
+            if curl -fsS http://127.0.0.1:9090/health > /dev/null; then exit 0; fi
             sleep 2
           done
-          echo "MinIO did not become ready" && exit 1
+          echo "S3 mock did not become ready" && exit 1
       - name: Formatting
         working-directory: server
         run: |

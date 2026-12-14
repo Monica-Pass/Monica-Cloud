@@ -3,7 +3,7 @@ pub mod schema;
 
 #[cfg(feature = "sqlite")]
 use diesel::{connection::SimpleConnection, r2d2::CustomizeConnection};
-use diesel::r2d2::{self, ConnectionManager};
+use diesel::{Connection, r2d2::{self, ConnectionManager}};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 
 use crate::error::ApiResult;

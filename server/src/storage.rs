@@ -15,7 +15,7 @@ use std::{
 use axum::body::Body;
 use bytes::{BufMut, BytesMut};
 use futures_util::StreamExt;
-use object_store::{ObjectStore, PutPayload, aws::AmazonS3Builder, path::Path as ObjectPath};
+use object_store::{ObjectStore, ObjectStoreExt, PutPayload, aws::AmazonS3Builder, path::Path as ObjectPath};
 use tokio::{fs, io::AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
@@ -150,8 +150,12 @@ impl Storage {
         match self {
             Storage::Local { blobs, .. } => fs::metadata(blobs).await.map(|_| ()),
             Storage::S3 { store, prefix } => {
-                let result: Result<Vec<_>, _> = store.list(Some(&ObjectPath::from(prefix.as_str()))).take(1).collect().await;
-                result.map(|_| ()).map_err(std::io::Error::other)
+                let first: Option<Result<object_store::ObjectMeta, object_store::Error>> =
+                    store.list(Some(&ObjectPath::from(prefix.as_str()))).next().await;
+                match first {
+                    Some(Err(e)) => Err(std::io::Error::other(e)),
+                    _ => Ok(()),
+                }
             }
         }
     }
