@@ -73,10 +73,7 @@ impl SigningKeys {
         let (nonce, ciphertext) = sealed.split_once('.')?;
         let nonce = BASE64.decode(nonce.as_bytes()).ok()?;
         let ciphertext = BASE64.decode(ciphertext.as_bytes()).ok()?;
-        match self.sealing.decrypt(&Nonce::try_from(nonce.as_slice()).ok()?, ciphertext.as_slice()) {
-            Ok(plaintext) => Some(plaintext),
-            Err(_) => None,
-        }
+        self.sealing.decrypt(&Nonce::try_from(nonce.as_slice()).ok()?, ciphertext.as_slice()).ok()
     }
 
     /// `JWT_SECRET` when configured, else `DATA_FOLDER/jwt.key`, which is created with a random

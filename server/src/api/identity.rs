@@ -131,7 +131,7 @@ async fn register(
     }
 
     // Servers that can send mail hold the account back until the address is confirmed.
-    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
+    let verification_token = verification_required(state.mailer.clone()).then(crypto::random_token::<32>);
     let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
     let email_verified = verification_hash.is_none();
     let user = tokio::task::spawn_blocking(move || {

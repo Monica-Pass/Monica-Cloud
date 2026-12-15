@@ -201,7 +201,7 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     }
     let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
 
-    let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
+    let verification_token = verification_required(state.mailer.clone()).then(crypto::random_token::<32>);
     let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
     let email_verified = verification_hash.is_none();
     let authenticated_stamp = auth.user.security_stamp.clone();
