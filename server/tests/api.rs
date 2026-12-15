@@ -333,7 +333,15 @@ async fn maintenance_helpers() {
         })
         .await
         .unwrap();
-    assert!(app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
+    assert!(
+        app.db
+            .write({
+                let lease = lease.clone();
+                move |conn| JobLock::acquire(conn, "test", lease)
+            })
+            .await
+            .unwrap()
+    );
 
     let key = ratelimit::ip_key("login", "10.0.0.1");
     for _ in 0..2 {
