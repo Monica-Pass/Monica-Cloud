@@ -85,7 +85,10 @@ impl Db {
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration lock failed: {e}"))?;
-            let migration_result = conn.run_pending_migrations(MIGRATIONS).map_err(|e| format!("migration failed: {e}"));
+            let migration_result = {
+                conn.run_pending_migrations(MIGRATIONS)
+                    .map_err(|e| format!("migration failed: {e}"))
+            };
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
