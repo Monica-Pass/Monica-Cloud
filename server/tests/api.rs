@@ -265,7 +265,7 @@ async fn admin_endpoints_require_the_admin_role() {
         app.patch_json(&format!("/api/v1/admin/users/{member_id}"), json!({ "enabled": false })).token(&owner).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app.get_json("/api/v1/accounts/profile", Some(&member)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
