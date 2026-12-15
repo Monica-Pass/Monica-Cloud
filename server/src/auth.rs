@@ -6,7 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use aes_gcm::{Aes256Gcm, aead::{Aead, KeyInit}};
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
+};
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{header, request::Parts},
@@ -59,7 +62,10 @@ impl SigningKeys {
         let nonce = crate::crypto::random_bytes::<12>();
         let ciphertext = self
             .sealing
-            .encrypt((&nonce).into(), plaintext)
+            .encrypt(
+                Nonce::try_from(nonce.as_slice()).expect("nonce is 12 bytes"),
+                plaintext,
+            )
             .expect("AES-GCM encryption cannot fail");
         format!("{}.{}", BASE64.encode(&nonce), BASE64.encode(&ciphertext))
     }
@@ -70,7 +76,10 @@ impl SigningKeys {
         let (nonce, ciphertext) = sealed.split_once('.')?;
         let nonce = BASE64.decode(nonce.as_bytes()).ok()?;
         let ciphertext = BASE64.decode(ciphertext.as_bytes()).ok()?;
-        match self.sealing.decrypt((&nonce).into(), ciphertext.as_slice()) {
+        match self
+            .sealing
+            .decrypt(Nonce::try_from(nonce.as_slice()).ok()?, ciphertext.as_slice())
+        {
             Ok(plaintext) => Some(plaintext),
             Err(_) => None,
         }
