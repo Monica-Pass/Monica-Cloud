@@ -69,15 +69,11 @@ impl Mailer for SmtpMailer {
             Ok(to) => to,
             Err(_) => return Box::pin(async { Err(Error::Internal("invalid recipient address".into())) }),
         };
-        let message = match Message::builder()
-            .from(self.from.clone())
-            .to(to)
-            .subject(&email.subject)
-            .multipart(
-                MultiPart::alternative()
-                    .singlepart(SinglePart::plain(email.text.clone()))
-                    .singlepart(SinglePart::html(email.html.clone())),
-            ) {
+        let message = match Message::builder().from(self.from.clone()).to(to).subject(&email.subject).multipart(
+            MultiPart::alternative()
+                .singlepart(SinglePart::plain(email.text.clone()))
+                .singlepart(SinglePart::html(email.html.clone())),
+        ) {
             Ok(message) => message,
             Err(e) => return Box::pin(async move { Err(Error::Internal(format!("email: {e}"))) }),
         };

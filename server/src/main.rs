@@ -7,7 +7,7 @@ use tracing_subscriber::EnvFilter;
 
 use monica_cloud::{
     AppState, CONFIG, VERSION, api, auth, db, jobs,
-    mailer::{Mailer, SmtpMailer},
+    mailer::SmtpMailer,
     ratelimit::Limits,
     storage::Storage,
 };
@@ -55,7 +55,7 @@ async fn main() {
         None => None,
     };
 
-    let state = AppState::new(db, storage, signing, Limits::from_config(), mailer);
+    let state = AppState::new(db, storage, std::sync::Arc::new(signing), Limits::from_config(), mailer);
     jobs::spawn(state.clone());
 
     let addr = format!("{}:{}", CONFIG.address, CONFIG.port);
