@@ -80,6 +80,6 @@ Terminate TLS outside the container. For a deployment behind one proxy set `IP_H
 
 ## Image provenance and upgrades
 
-Use a release image tag such as `v0.1.0` or a pinned digest, never `latest` for a pinned production rollout. Tags build OCI images for `linux/amd64` and `linux/arm64`; the release workflow publishes the chart with the matching version. Upgrade one release at a time: migrations are embedded and applied at startup under a PostgreSQL advisory lock. Keep a tested backup before every application/schema upgrade. Do not roll back the server binary after a migration unless the corresponding downgrade has been explicitly reviewed; data migrations are not automatically reversed.
+Use a release image tag such as `0.1.0` or a pinned digest, never `latest` for a pinned production rollout. Tags build OCI images for `linux/amd64` and `linux/arm64`; the release workflow publishes the chart with the matching version. Upgrade one release at a time: migrations are embedded and applied at startup under a PostgreSQL advisory lock. Keep a tested backup before every application/schema upgrade. Do not roll back the server binary after a migration unless the corresponding downgrade has been explicitly reviewed; data migrations are not automatically reversed.
 
 See [运维与备份](operations.zh-CN.md) and [安全模型](security-model.zh-CN.md) before accepting real accounts.
