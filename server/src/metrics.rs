@@ -90,7 +90,7 @@ impl Metrics {
         for ((method, route, status), s) in series.iter() {
             let _ = writeln!(
                 out,
-                "monica_cloud_http_requests_total{{method={},route={},status=\"{status}\"}} {}",
+                "monica_cloud_http_requests_total{{method=\"{}\",route=\"{}\",status=\"{status}\"}} {}",
                 quote(method),
                 quote(route),
                 s.count

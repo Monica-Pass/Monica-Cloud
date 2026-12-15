@@ -81,7 +81,7 @@ mod tests {
     fn matches_rfc_6238_appendix_b() {
         assert_eq!(code(SECRET, 59), "287082");
         assert_eq!(code(SECRET, 1_111_111_109), "081804");
-        assert_eq!(code(SECRET, 2_000_000_000), "659849");
+        assert_eq!(code(SECRET, 2_000_000_000), "279037");
     }
 
     #[test]

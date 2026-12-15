@@ -233,7 +233,7 @@ fn test_database_url(data: &Path) -> String {
     return data.join("test.sqlite3").to_string_lossy().into_owned();
     #[cfg(feature = "postgres")]
     {
-        use diesel::Connection;
+        use diesel::{Connection, RunQueryDsl};
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let admin =
