@@ -374,6 +374,13 @@ async fn email_verification_before_sign_in() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "email_not_verified");
 
+    let too_long = "a".repeat(255);
+    let (status, body) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": too_long })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let oversized = "a".repeat(2048);
+    let (status, body) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": oversized })).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+
     // A second request inside the resend pause is throttled; unknown addresses answer the same
     // way as real ones.
     let (status, _) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": "new@example.com" })).await;

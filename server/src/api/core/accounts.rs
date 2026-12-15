@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -30,7 +30,10 @@ pub fn routes() -> Router<AppState> {
         .route("/accounts/password", post(change_password))
         .route("/accounts/email", post(change_email))
         .route("/accounts/email/verify", post(verify_email))
-        .route("/accounts/email/resend", post(resend_verification))
+        .route(
+            "/accounts/email/resend",
+            post(resend_verification).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/accounts/two-factor/setup", post(setup_two_factor))
         .route("/accounts/two-factor/enable", post(enable_two_factor))
         .route("/accounts/two-factor/disable", post(disable_two_factor))
@@ -293,23 +296,25 @@ async fn verify_email(
     Ok(Json(user))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct ResendData {
     email: Option<String>,
 }
 
 /// Public: sends a fresh verification email. Always answers `ok`, whether or not the address
 /// belongs to an account.
-async fn resend_verification(State(state): State<AppState>, ClientIp(ip): ClientIp, body: bytes::Bytes) -> JsonResult {
-    let data: ResendData = if body.iter().all(u8::is_ascii_whitespace) {
-        ResendData::default()
-    } else {
-        serde_json::from_slice(&body).map_err(|e| Error::BadRequest(format!("invalid JSON: {e}")))?
-    };
+async fn resend_verification(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    ApiJson(data): ApiJson<ResendData>,
+) -> JsonResult {
     let Some(email) = data.email else {
         err!(BadRequest, "email is required");
     };
     let email = normalize_email(&email);
+    if email.len() > 254 || !is_valid_email(&email) {
+        err!(BadRequest, "invalid email address");
+    }
     let keys = [ratelimit::ip_key("resend-verify", &ip), ratelimit::account_key_for("resend-verify", &email)];
     let limits = state.limits;
     let token = crypto::random_token::<32>();
