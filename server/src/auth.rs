@@ -7,8 +7,8 @@ use std::{
 };
 
 use aes_gcm::{
-    Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
+    Aes256Gcm, Nonce,
 };
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
@@ -62,10 +62,7 @@ impl SigningKeys {
         let nonce = crate::crypto::random_bytes::<12>();
         let ciphertext = self
             .sealing
-            .encrypt(
-                Nonce::try_from(nonce.as_slice()).expect("nonce is 12 bytes"),
-                plaintext,
-            )
+            .encrypt(&Nonce::try_from(nonce.as_slice()).expect("nonce is 12 bytes"), plaintext)
             .expect("AES-GCM encryption cannot fail");
         format!("{}.{}", BASE64.encode(&nonce), BASE64.encode(&ciphertext))
     }
@@ -78,7 +75,7 @@ impl SigningKeys {
         let ciphertext = BASE64.decode(ciphertext.as_bytes()).ok()?;
         match self
             .sealing
-            .decrypt(Nonce::try_from(nonce.as_slice()).ok()?, ciphertext.as_slice())
+            .decrypt(&Nonce::try_from(nonce.as_slice()).ok()?, ciphertext.as_slice())
         {
             Ok(plaintext) => Some(plaintext),
             Err(_) => None,
