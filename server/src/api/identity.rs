@@ -16,7 +16,7 @@ use crate::{
     crypto,
     db::models::{DEVICE_TYPES, Device, Event, Kdf, ROLE_OWNER, User},
     err,
-    error::{ApiJson, ApiResult, Error, JsonResult},
+    error::{ApiJson, Error, JsonResult},
     mailer::{self, verification_required},
     ratelimit, totp,
     util::{fmt_date, is_enc_string, is_valid_email, normalize_email, now},

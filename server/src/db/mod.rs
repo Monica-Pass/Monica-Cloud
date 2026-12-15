@@ -1,8 +1,10 @@
 pub mod models;
 pub mod schema;
 
+#[cfg(feature = "postgres")]
+use diesel::RunQueryDsl;
 use diesel::{
-    Connection, RunQueryDsl,
+    Connection,
     r2d2::{self, ConnectionManager},
 };
 #[cfg(feature = "sqlite")]
@@ -83,12 +85,12 @@ impl Db {
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration lock failed: {e}"))?;
-            let migrated = conn.run_pending_migrations(MIGRATIONS);
+            let migration_result = conn.run_pending_migrations(MIGRATIONS).map_err(|e| format!("migration failed: {e}"));
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration unlock failed: {e}"))?;
-            migrated.map_err(|e| format!("migration failed: {e}"))?;
+            migration_result?;
         }
 
         let manager = ConnectionManager::<Conn>::new(database_url);

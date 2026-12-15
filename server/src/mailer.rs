@@ -65,21 +65,23 @@ impl SmtpMailer {
 
 impl Mailer for SmtpMailer {
     fn send(&self, email: &OutgoingEmail) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + '_>> {
+        let to: Mailbox = match email.to.parse() {
+            Ok(to) => to,
+            Err(_) => return Box::pin(async { Err(Error::Internal("invalid recipient address".into())) }),
+        };
+        let message = match Message::builder()
+            .from(self.from.clone())
+            .to(to)
+            .subject(&email.subject)
+            .multipart(
+                MultiPart::alternative()
+                    .singlepart(SinglePart::plain(email.text.clone()))
+                    .singlepart(SinglePart::html(email.html.clone())),
+            ) {
+            Ok(message) => message,
+            Err(e) => return Box::pin(async move { Err(Error::Internal(format!("email: {e}"))) }),
+        };
         Box::pin(async move {
-            let to: Mailbox = email
-                .to
-                .parse()
-                .map_err(|_| Error::Internal(format!("{:?} is not a valid email address", email.to)))?;
-            let message = Message::builder()
-                .from(self.from.clone())
-                .to(to)
-                .subject(&email.subject)
-                .multipart(
-                    MultiPart::alternative()
-                        .singlepart(SinglePart::plain(email.text.clone()))
-                        .singlepart(SinglePart::html(email.html.clone())),
-                )
-                .map_err(|e| Error::Internal(format!("email: {e}")))?;
             self.transport.send(message).await.map(|_| ()).map_err(|e| Error::Internal(format!("smtp: {e}")))
         })
     }
