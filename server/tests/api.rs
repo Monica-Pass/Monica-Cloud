@@ -298,9 +298,30 @@ async fn maintenance_helpers() {
     assert_eq!(tombstones.len(), 1);
 
     let lease = now() + chrono::Duration::seconds(60);
-    assert!(app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
-    assert!(!app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
-    assert!(!app.db.write(move |conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120))).await.unwrap());
+    assert!(
+        app.db
+            .write({
+                let lease = lease.clone();
+                move |conn| JobLock::acquire(conn, "test", lease)
+            })
+            .await
+            .unwrap()
+    );
+    assert!(
+        !app.db
+            .write({
+                let lease = lease.clone();
+                move |conn| JobLock::acquire(conn, "test", lease)
+            })
+            .await
+            .unwrap()
+    );
+    assert!(
+        !app.db
+            .write(move |conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120)))
+            .await
+            .unwrap()
+    );
     // Once the holder's lease is in the past, another instance can take it.
     app.db
         .write(|conn| {
@@ -316,12 +337,38 @@ async fn maintenance_helpers() {
 
     let key = ratelimit::ip_key("login", "10.0.0.1");
     for _ in 0..2 {
-        app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.unwrap();
+        app.db
+            .write({
+                let key = key.clone();
+                move |conn| ratelimit::check(conn, &key, 2)
+            })
+            .await
+            .unwrap();
     }
-    assert!(app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.is_err());
+    assert!(
+        app.db
+            .write({
+                let key = key.clone();
+                move |conn| ratelimit::check(conn, &key, 2)
+            })
+            .await
+            .is_err()
+    );
     // Once the window has passed the counter starts over.
-    app.db.write({ let key = key.clone(); move |conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120)) }).await.unwrap();
-    app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.unwrap();
+    app.db
+        .write({
+            let key = key.clone();
+            move |conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120))
+        })
+        .await
+        .unwrap();
+    app.db
+        .write({
+            let key = key.clone();
+            move |conn| ratelimit::check(conn, &key, 2)
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
