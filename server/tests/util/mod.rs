@@ -228,9 +228,9 @@ fn test_storage(data: &Path) -> Storage {
 
 /// A throw-away database for one test: a SQLite file inside `data`, or, in a PostgreSQL build, a
 /// newly created database on the server named by `MONICA_TEST_DATABASE_URL`.
-fn test_database_url(data: &Path) -> String {
+fn test_database_url(_data: &Path) -> String {
     #[cfg(not(feature = "postgres"))]
-    return data.join("test.sqlite3").to_string_lossy().into_owned();
+    return _data.join("test.sqlite3").to_string_lossy().into_owned();
     #[cfg(feature = "postgres")]
     {
         use diesel::{Connection, RunQueryDsl};

@@ -111,14 +111,14 @@ impl Metrics {
             for (i, bucket) in BUCKETS.iter().enumerate() {
                 let _ = writeln!(
                     out,
-                    "monica_cloud_http_request_duration_seconds_bucket{{route={},le=\"{bucket}\"}} {}",
+                    "monica_cloud_http_request_duration_seconds_bucket{{route=\"{}\",le=\"{bucket}\"}} {}",
                     quote(route),
                     total.buckets[i]
                 );
             }
             let _ = writeln!(
                 out,
-                "monica_cloud_http_request_duration_seconds_bucket{{route={},le=\"+Inf\"}} {}\nmonica_cloud_http_request_duration_seconds_sum{{route={}}} {}\nmonica_cloud_http_request_duration_seconds_count{{route={}}} {}",
+                "monica_cloud_http_request_duration_seconds_bucket{{route=\"{}\",le=\"+Inf\"}} {}\nmonica_cloud_http_request_duration_seconds_sum{{route=\"{}\"}} {}\nmonica_cloud_http_request_duration_seconds_count{{route=\"{}\"}} {}",
                 quote(route),
                 total.count,
                 quote(route),
