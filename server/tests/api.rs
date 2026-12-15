@@ -301,7 +301,7 @@ async fn maintenance_helpers() {
     assert!(
         app.db
             .write({
-                let lease = lease.clone();
+                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
@@ -310,7 +310,7 @@ async fn maintenance_helpers() {
     assert!(
         !app.db
             .write({
-                let lease = lease.clone();
+                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
@@ -336,7 +336,7 @@ async fn maintenance_helpers() {
     assert!(
         app.db
             .write({
-                let lease = lease.clone();
+                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
