@@ -29,7 +29,7 @@ use tower::ServiceExt;
 /// base64 of 32 zero bytes: the shape of an authHash.
 pub const PASSWORD_HASH: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 /// The smallest valid v1 EncString: 12-byte IV, 16-byte ciphertext.
-pub const KEY: &str = "1.AAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==";
+pub const KEY: &str = "1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==";
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub struct Api {

@@ -98,7 +98,7 @@ impl Storage {
         if let Some(endpoint) = &config.endpoint {
             // MinIO, R2 and S3-compatible endpoints usually require bucket names in the path,
             // not as DNS labels (which also avoids wildcard-DNS assumptions for private hosts).
-            builder = builder.with_url(endpoint).with_virtual_hosted_style_request(false);
+            builder = builder.with_endpoint(endpoint).with_virtual_hosted_style_request(false);
         }
         if let Some(region) = &config.region {
             builder = builder.with_region(region);
