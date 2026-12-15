@@ -408,14 +408,7 @@ async fn sign_in_notice_for_new_devices_only() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let verification = mailbox.wait_for(1).await;
-    let token = verification[0]
-        .text
-        .split("enter this token:\n\n")
-        .nth(1)
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap();
+    let token = verification[0].text.split("enter this token:\n\n").nth(1).unwrap().lines().next().unwrap();
     let (status, body) = app.post_json("/api/v1/accounts/email/verify", json!({ "token": token })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app.post_json("/api/v1/auth/token", login("user@example.com", PASSWORD_HASH)).await;
