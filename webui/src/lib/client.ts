@@ -339,17 +339,17 @@ export class MonicaClient {
   async login(email: string, masterPassword: string, device: DeviceInfo, twoFactorToken?: string): Promise<mc.UserKey> {
     const kdf = await this.prelogin(email);
     const keys = await mc.deriveMasterKeys(email, masterPassword, kdf);
-    const session = await this.passwordGrant(keys.authHash, device, twoFactorToken);
+    const session = await this.passwordGrant(email, keys.authHash, device, twoFactorToken);
     const userKey = await mc.unwrapUserKey(keys.wrapKey, session.protectedUserKey);
     this.setSession(session);
     return userKey;
   }
 
-  private async passwordGrant(authHash: string, device: DeviceInfo, twoFactorToken?: string) {
+  private async passwordGrant(email: string, authHash: string, device: DeviceInfo, twoFactorToken?: string) {
     try {
       return await this.request<TokenResponse>("POST", "/auth/token", {
         auth: false,
-        body: { grantType: "password", authHash, device, ...(twoFactorToken ? { twoFactorToken } : {}) }
+        body: { grantType: "password", email, authHash, device, ...(twoFactorToken ? { twoFactorToken } : {}) }
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === "two_factor_required") throw new TwoFactorRequiredError();
