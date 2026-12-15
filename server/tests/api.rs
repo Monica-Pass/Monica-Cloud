@@ -153,7 +153,7 @@ async fn items_sync_and_conflict() {
 
     let (status, _) = app.delete(&format!("/api/v1/items/{id}"), Some(&access)).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = app.get_json(&format!("/api/v1/sync?since={updated}"), Some(&access)).await;
+    let (_status, body) = app.get_json(&format!("/api/v1/sync?since={updated}"), Some(&access)).await;
     assert_eq!(body["deleted"][0]["id"], id.as_str());
     let (status, _) = app.get_json(&format!("/api/v1/items/{id}"), Some(&access)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -301,7 +301,6 @@ async fn maintenance_helpers() {
     assert!(
         app.db
             .write({
-                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
@@ -310,7 +309,6 @@ async fn maintenance_helpers() {
     assert!(
         !app.db
             .write({
-                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
@@ -336,7 +334,6 @@ async fn maintenance_helpers() {
     assert!(
         app.db
             .write({
-                let lease = lease;
                 move |conn| JobLock::acquire(conn, "test", lease)
             })
             .await
