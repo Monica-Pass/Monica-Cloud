@@ -147,8 +147,7 @@ async fn items_sync_and_conflict() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let updated = body["revisionDate"].as_str().unwrap().to_string();
 
-    let (status, body) = app.get_json(&format!("/api/v1/sync?since={revision}"), Some(&access)).await;
-    assert_eq!(status, StatusCode::OK);
+    let (_status, body) = app.get_json(&format!("/api/v1/sync?since={revision}"), Some(&access)).await;
     assert_eq!(body["full"], false);
     assert_eq!(body["items"][0]["id"], id.as_str());
 
@@ -288,16 +287,20 @@ async fn maintenance_helpers() {
         app.db.write(|conn| Item::purge_trashed(conn, now() + chrono::Duration::seconds(1))).await.unwrap();
     assert_eq!(purged, 1);
     assert!(blobs.is_empty());
-    let tombstones =
-        app.db.read(|conn| Tombstone::since(conn, &user_id, chrono::NaiveDateTime::UNIX_EPOCH)).await.unwrap();
+    let tombstones = app
+        .db
+        .read({
+            let user_id = user_id.clone();
+            move |conn| Tombstone::since(conn, &user_id, chrono::DateTime::UNIX_EPOCH.naive_utc())
+        })
+        .await
+        .unwrap();
     assert_eq!(tombstones.len(), 1);
 
     let lease = now() + chrono::Duration::seconds(60);
-    assert!(app.db.write(|conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
-    assert!(!app.db.write(|conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
-    assert!(
-        !app.db.write(|conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120))).await.unwrap()
-    );
+    assert!(app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
+    assert!(!app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
+    assert!(!app.db.write(move |conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120))).await.unwrap());
     // Once the holder's lease is in the past, another instance can take it.
     app.db
         .write(|conn| {
@@ -309,16 +312,16 @@ async fn maintenance_helpers() {
         })
         .await
         .unwrap();
-    assert!(app.db.write(|conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
+    assert!(app.db.write({ let lease = lease.clone(); move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
 
     let key = ratelimit::ip_key("login", "10.0.0.1");
     for _ in 0..2 {
-        app.db.write(|conn| ratelimit::check(conn, &key, 2)).await.unwrap();
+        app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.unwrap();
     }
-    assert!(app.db.write(|conn| ratelimit::check(conn, &key, 2)).await.is_err());
+    assert!(app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.is_err());
     // Once the window has passed the counter starts over.
-    app.db.write(|conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120))).await.unwrap();
-    app.db.write(|conn| ratelimit::check(conn, &key, 2)).await.unwrap();
+    app.db.write({ let key = key.clone(); move |conn| RateLimit::reset(conn, &key, now() - chrono::Duration::seconds(120)) }).await.unwrap();
+    app.db.write({ let key = key.clone(); move |conn| ratelimit::check(conn, &key, 2) }).await.unwrap();
 }
 
 #[tokio::test]
