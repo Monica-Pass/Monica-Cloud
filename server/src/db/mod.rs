@@ -68,7 +68,11 @@ impl Db {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
         {
             use diesel::Connection;
-            let backend = if cfg!(feature = "postgres") { "PostgreSQL" } else { "SQLite" };
+            let backend = if cfg!(feature = "postgres") {
+                "PostgreSQL"
+            } else {
+                "SQLite"
+            };
             let mut conn = Conn::establish(database_url).map_err(|e| format!("cannot open {backend} database: {e}"))?;
             #[cfg(feature = "sqlite")]
             // WAL mode is persistent; switch once here.

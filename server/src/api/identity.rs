@@ -307,7 +307,9 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
                 if !user.email_verified {
                     return Err(Error::EmailNotVerified);
                 }
-                if user.security_stamp != authenticated_user.security_stamp || user.totp_secret != authenticated_user.totp_secret {
+                if user.security_stamp != authenticated_user.security_stamp
+                    || user.totp_secret != authenticated_user.totp_secret
+                {
                     err!(Unauthorized, "account changed during login; please try again");
                 }
                 let existing = Device::find_by_identifier(conn, &user.uuid, &identifier)?;

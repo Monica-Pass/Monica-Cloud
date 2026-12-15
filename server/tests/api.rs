@@ -397,12 +397,18 @@ async fn two_factor_login() {
 
     // The enrolment code must match the secret that is being enrolled.
     let (status, _) = app
-        .post_json("/api/v1/accounts/two-factor/enable", json!({ "authHash": PASSWORD_HASH, "secret": "JBSWY3DPEHPK3PXP", "code": code }))
+        .post_json(
+            "/api/v1/accounts/two-factor/enable",
+            json!({ "authHash": PASSWORD_HASH, "secret": "JBSWY3DPEHPK3PXP", "code": code }),
+        )
         .token(&access)
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, body) = app
-        .post_json("/api/v1/accounts/two-factor/enable", json!({ "authHash": PASSWORD_HASH, "secret": encoded, "code": code }))
+        .post_json(
+            "/api/v1/accounts/two-factor/enable",
+            json!({ "authHash": PASSWORD_HASH, "secret": encoded, "code": code }),
+        )
         .token(&access)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");

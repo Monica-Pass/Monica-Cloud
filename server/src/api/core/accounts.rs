@@ -138,7 +138,8 @@ async fn change_password(
     state
         .db
         .write(move |conn| {
-            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            let current =
+                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
             if current.security_stamp != authenticated_stamp {
                 err!(Unauthorized, "account changed during password change; please try again");
             }
@@ -179,13 +180,13 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     verify_current(&auth.user, data.auth_hash).await?;
     if let Some(sealed) = auth.user.totp_secret.as_deref() {
         let Some(secret) = state.signing.open(sealed) else {
-            err!(Internal, "the second factor of this account cannot be read");
+            return Err(Error::Internal("the second factor of this account cannot be read".into()));
         };
         let Some(code) = data.two_factor_token.as_deref() else {
-            err!(TwoFactorRequired);
+            return Err(Error::TwoFactorRequired);
         };
         if !totp::verify(&secret, code, unix_now()) {
-            err!(BadRequest, "invalid two-factor token");
+            return Err(Error::BadRequest("invalid two-factor token".into()));
         }
     }
     let new_email = normalize_email(&data.new_email);
@@ -217,7 +218,8 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     let user = state
         .db
         .write(move |conn| {
-            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            let current =
+                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
             if current.security_stamp != authenticated_stamp || current.totp_secret != authenticated_totp {
                 err!(Unauthorized, "account changed during email change; please try again");
             }
@@ -375,7 +377,7 @@ async fn enable_two_factor(
         err!(BadRequest, "secret is too short");
     }
     if !totp::verify(&secret, &data.code, unix_now()) {
-        err!(BadRequest, "the code does not match the secret; check the device clock");
+        return Err(Error::BadRequest("the code does not match the secret; check the device clock".into()));
     }
     let sealed = state.signing.seal(&secret);
     let Auth {
@@ -387,7 +389,8 @@ async fn enable_two_factor(
     let user = state
         .db
         .write(move |conn| {
-            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            let current =
+                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
             if current.security_stamp != authenticated_stamp || current.two_factor_enabled() {
                 err!(Unauthorized, "account changed during two-factor setup; please try again");
             }
@@ -422,7 +425,7 @@ async fn disable_two_factor(
         err!(BadRequest, "two-factor authentication is not enabled");
     };
     if !totp::verify(&secret, &data.code, unix_now()) {
-        err!(BadRequest, "the code does not match; check the device clock");
+        return Err(Error::BadRequest("the code does not match; check the device clock".into()));
     }
     let Auth {
         mut user,
@@ -433,7 +436,8 @@ async fn disable_two_factor(
     let user = state
         .db
         .write(move |conn| {
-            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            let current =
+                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
             if current.security_stamp != authenticated_stamp || current.totp_secret != sealed_secret {
                 err!(Unauthorized, "account changed during two-factor change; please try again");
             }
@@ -469,7 +473,8 @@ async fn delete_account(State(state): State<AppState>, auth: Auth, ApiJson(data)
     let blobs = state
         .db
         .write(move |conn| {
-            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            let current =
+                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
             if current.security_stamp != authenticated_stamp {
                 err!(Unauthorized, "account changed during deletion; please try again");
             }

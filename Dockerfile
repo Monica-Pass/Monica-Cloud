@@ -51,7 +51,7 @@ ENV DATA_FOLDER=/data \
     PORT=8000
 VOLUME /data
 EXPOSE 8000
-HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD-SHELL curl -fsS "http://127.0.0.1:${PORT}/alive" || exit 1
+HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD curl -fsS "http://127.0.0.1:${PORT}/alive" || exit 1
 LABEL org.opencontainers.image.title="Monica Cloud" \
     org.opencontainers.image.description="Zero-knowledge sync server and web vault for Monica Pass (SQLite and PostgreSQL builds)" \
     org.opencontainers.image.source="https://github.com/Monica-Pass/Monica-Cloud" \
