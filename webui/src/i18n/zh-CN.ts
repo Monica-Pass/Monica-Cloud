@@ -368,6 +368,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "settings.vaultTimeout": "闲置后锁定",
   "settings.timeoutMinutes": "{minutes} 分钟",
   "settings.kdfIterations": "PBKDF2 迭代次数",
+  "settings.kdfArgonIterations": "Argon2id 轮数",
   "settings.kdfMemory": "Argon2id 内存",
   "settings.kdfParallelism": "Argon2id 并行度",
 
@@ -393,6 +394,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "import.unsupported": "该文件不是 Monica Cloud 导出文件，或版本不受支持。",
   "import.wrongPassphrase": "口令与此文件不匹配。",
   "import.unrecognized": "无法识别该文件。请使用 Monica Cloud 导出、Bitwarden JSON/CSV 导出或 KeePass CSV 导出。",
+  "import.tooManyFolders": "此导入包含超过 2000 个文件夹。",
 
   "admin.requireEmailVerification": "新账户必须先验证电子邮件地址",
   "admin.emailVerificationNeedsSmtp": "需要 SMTP：请在服务器上设置 SMTP_HOST 后才能验证电子邮件地址。",

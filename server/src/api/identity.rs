@@ -135,7 +135,11 @@ async fn register(
     let user = tokio::task::spawn_blocking(move || {
         let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, email_verified);
         user.email_verification_hash = verification_hash;
-        user.email_verification_sent_at = if email_verified { None } else { Some(now()) };
+        user.email_verification_sent_at = if email_verified {
+            None
+        } else {
+            Some(now())
+        };
         user
     })
     .await?;
@@ -253,23 +257,21 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
     }
     let app_version = device.app_version.unwrap_or_default().chars().take(64).collect::<String>();
 
-    let verified = state
+    // Password hashing runs on the blocking pool, outside the short write transaction.
+    let user = state
         .db
         .run(move |conn| {
             let user = User::find_by_email(conn, &email)?;
-            Ok(match user {
-                Some(user) if user.check_auth_hash(&auth_hash) => Some(user),
-                Some(_) => None,
+            match user {
+                Some(user) if user.check_auth_hash(&auth_hash) => Ok(user),
+                Some(_) => err!(Unauthorized, "invalid email or master password"),
                 None => {
                     crypto::dummy_verify();
-                    None
+                    err!(Unauthorized, "invalid email or master password")
                 }
-            })
+            }
         })
         .await?;
-    let Some(user) = verified else {
-        err!(Unauthorized, "invalid email or master password");
-    };
     if !user.enabled {
         err!(Forbidden, "account is disabled");
     }
@@ -292,25 +294,44 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
         .db
         .write({
             let ip = ip.clone();
+            let authenticated_user = user;
             move |conn| {
-            let existing = Device::find_by_identifier(conn, &user.uuid, &identifier)?;
-            let new_device = existing.is_none();
-            let mut device = existing.unwrap_or_else(|| Device::new(user.uuid.clone(), identifier));
-            device.name = if device_name.is_empty() { dtype.clone() } else { device_name };
-            device.dtype = dtype;
-            device.app_version = app_version;
-            device.last_seen_at = now();
-            device.last_ip = ip.clone();
-            let refresh_token = device.rotate_refresh_token();
-            device.upsert(conn)?;
+                // Re-read under the writer lock; password, email, account status or TOTP may have
+                // changed after the hash/code was verified outside this short transaction.
+                let Some(user) = User::find(conn, &authenticated_user.uuid)? else {
+                    err!(Unauthorized, "account no longer exists");
+                };
+                if !user.enabled {
+                    err!(Forbidden, "account is disabled");
+                }
+                if !user.email_verified {
+                    return Err(Error::EmailNotVerified);
+                }
+                if user.security_stamp != authenticated_user.security_stamp || user.totp_secret != authenticated_user.totp_secret {
+                    err!(Unauthorized, "account changed during login; please try again");
+                }
+                let existing = Device::find_by_identifier(conn, &user.uuid, &identifier)?;
+                let new_device = existing.is_none();
+                let mut device = existing.unwrap_or_else(|| Device::new(user.uuid.clone(), identifier));
+                device.name = if device_name.is_empty() {
+                    dtype.clone()
+                } else {
+                    device_name
+                };
+                device.dtype = dtype;
+                device.app_version = app_version;
+                device.last_seen_at = now();
+                device.last_ip = ip.clone();
+                let refresh_token = device.rotate_refresh_token();
+                device.upsert(conn)?;
 
-            let mut user = user;
-            user.last_login_at = Some(now());
-            user.save(conn)?;
-            Event::new(Some(&user.uuid), &user.email, "auth.login", &device.uuid, &ip)
-                .device(&device.name)
-                .insert(conn)?;
-            Ok((user, device, refresh_token, new_device))
+                let mut user = user;
+                user.last_login_at = Some(now());
+                user.save(conn)?;
+                Event::new(Some(&user.uuid), &user.email, "auth.login", &device.uuid, &ip)
+                    .device(&device.name)
+                    .insert(conn)?;
+                Ok((user, device, refresh_token, new_device))
             }
         })
         .await?;

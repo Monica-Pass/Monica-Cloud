@@ -1,0 +1,52 @@
+name: Update release metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (major.minor.patch, no `v`)
+        required: true
+        type: string
+      draft:
+        description: Open a draft PR first; never edit main directly
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Validate version and changelog
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be major.minor.patch"; exit 1; }
+          grep -q "^## v$VERSION$" CHANGELOG.md || { echo "::error::Add ## v$VERSION to CHANGELOG.md first"; exit 1; }
+      - name: Update chart metadata
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i "s/^version: .*/version: $VERSION/" deploy/helm/monica-cloud/Chart.yaml
+          sed -i "s/^appVersion: .*/appVersion: \"$VERSION\"/" deploy/helm/monica-cloud/Chart.yaml
+      - name: Update PR
+        id: pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: release/v${{ inputs.version }}
+          delete-branch: true
+          title: "release: v${{ inputs.version }}"
+          commit-message: "chore(release): prepare v${{ inputs.version }}"
+          body: |
+            Align Helm chart `version` and `appVersion` with release tag `v${{ inputs.version }}`.
+
+            Merge only after CI passes. Then create and push annotated tag `v${{ inputs.version }}` on the merge commit to publish the multi-architecture image, chart and GitHub Release.
+          draft: ${{ inputs.draft }}
+          add-paths: deploy/helm/monica-cloud/Chart.yaml

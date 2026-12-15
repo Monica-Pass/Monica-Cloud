@@ -74,13 +74,29 @@ impl Storage {
     }
 
     pub fn s3(config: &S3Config) -> Result<Self, object_store::Error> {
-        let mut builder = AmazonS3Builder::new()
-            .with_bucket_name(&config.bucket)
-            .with_access_key_id(&config.access_key_id)
-            .with_secret_access_key(&config.secret_access_key)
-            .with_allow_http(config.allow_http);
+        // Honour the standard AWS credential provider chain (including workload identity and
+        // instance roles). Explicit S3_* credentials override it when both are supplied.
+        let mut builder = AmazonS3Builder::from_env().with_bucket_name(&config.bucket).with_allow_http(config.allow_http);
+        match (config.access_key_id.is_empty(), config.secret_access_key.is_empty()) {
+            (false, false) => {
+                builder = builder
+                    .with_access_key_id(&config.access_key_id)
+                    .with_secret_access_key(&config.secret_access_key);
+            }
+            (true, true) => {}
+            _ => return Err(object_store::Error::Generic {
+                store: "S3",
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be supplied together",
+                )
+                .into(),
+            }),
+        }
         if let Some(endpoint) = &config.endpoint {
-            builder = builder.with_url(endpoint);
+            // MinIO, R2 and S3-compatible endpoints usually require bucket names in the path,
+            // not as DNS labels (which also avoids wildcard-DNS assumptions for private hosts).
+            builder = builder.with_url(endpoint).with_virtual_hosted_style_request(false);
         }
         if let Some(region) = &config.region {
             builder = builder.with_region(region);

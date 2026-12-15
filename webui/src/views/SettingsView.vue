@@ -83,6 +83,7 @@ const deletePassword = ref("");
 const argon2idSupported = computed(() => serverConfig.value?.features.includes("argon2id-kdf") ?? false);
 const kdfMode = ref<"pbkdf2" | "argon2id">("pbkdf2");
 const kdfIterations = ref(600_000);
+const kdfArgonIterations = ref(3);
 const kdfMemoryMiB = ref(64);
 const kdfParallelism = ref(4);
 
@@ -90,6 +91,7 @@ function resetKdfForm() {
   const p = profile.value;
   if (p?.kdf === mc.KDF_ARGON2ID) {
     kdfMode.value = "argon2id";
+    kdfArgonIterations.value = p.kdfIterations;
     kdfMemoryMiB.value = Math.round((p.kdfMemoryKib ?? 65_536) / 1024);
     kdfParallelism.value = p.kdfParallelism ?? 4;
   } else {
@@ -109,7 +111,7 @@ const kdfSummary = computed(() => {
 /** The key derivation that the change-password form will apply. */
 const kdfValue = computed<mc.Kdf>(() =>
   kdfMode.value === "argon2id"
-    ? { kdf: mc.KDF_ARGON2ID, iterations: 3, memoryKib: kdfMemoryMiB.value * 1024, parallelism: kdfParallelism.value }
+    ? { kdf: mc.KDF_ARGON2ID, iterations: kdfArgonIterations.value, memoryKib: kdfMemoryMiB.value * 1024, parallelism: kdfParallelism.value }
     : { kdf: mc.KDF_PBKDF2, iterations: kdfIterations.value, memoryKib: null, parallelism: null }
 );
 
@@ -119,6 +121,7 @@ const emailPassword = ref("");
 const newEmail = ref("");
 const emailError = ref("");
 const emailBusy = ref(false);
+const emailTwoFactorToken = ref("");
 
 async function changeEmail() {
   emailError.value = "";
@@ -129,14 +132,14 @@ async function changeEmail() {
   if (!(await confirm(t("settings.changeEmail"), t("settings.changeEmailConfirm"), { confirmLabel: t("settings.changeEmail") }))) return;
   emailBusy.value = true;
   try {
-    await client.changeEmail(emailPassword.value, newEmail.value.trim(), userKey.value!);
+    await client.changeEmail(emailPassword.value, newEmail.value.trim(), userKey.value!, emailTwoFactorToken.value || undefined);
     endSession();
     toast(t("settings.emailChanged"));
   } catch (e) {
     emailError.value = errorMessage(e);
   } finally {
     emailBusy.value = false;
-    emailPassword.value = "";
+    emailPassword.value = emailTwoFactorToken.value = "";
   }
 }
 
@@ -169,9 +172,9 @@ async function enableTwoFactor() {
   twoFactorError.value = "";
   twoFactorBusy.value = true;
   try {
-    profile.value = await client.twoFactorEnable(twoFactorSecret.value, twoFactorCode.value.trim());
+    profile.value = await client.twoFactorEnable(twoFactorSecret.value, twoFactorCode.value.trim(), twoFactorPassword.value);
     twoFactor.value = "on";
-    twoFactorSecret.value = twoFactorCode.value = "";
+    twoFactorSecret.value = twoFactorCode.value = twoFactorPassword.value = "";
     toast(t("settings.twoFactorEnabled"));
   } catch (e) {
     twoFactorError.value = errorMessage(e);
@@ -266,6 +269,7 @@ onMounted(async () => {
             </div>
           </div>
           <form class="form-group" @submit.prevent="enableTwoFactor">
+            <label class="field"><span>{{ t("settings.currentPassword") }}</span><PasswordInput v-model="twoFactorPassword" autocomplete="current-password" /></label>
             <label class="field"><span>{{ t("auth.twoFactorCode") }}</span><input v-model="twoFactorCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" autofocus /></label>
             <p v-if="twoFactorError" class="form-error">{{ twoFactorError }}</p>
             <div class="input-row">
@@ -286,7 +290,8 @@ onMounted(async () => {
         <p class="muted">{{ t("settings.changeEmailHint") }}</p>
         <form class="form-group" @submit.prevent="changeEmail">
           <label class="field"><span>{{ t("settings.currentPassword") }}</span><PasswordInput v-model="emailPassword" autocomplete="current-password" /></label>
-          <label class="field"><span>{{ t("settings.newEmail") }}</span><input v-model="newEmail" type="email" autocomplete="email" /></label>
+              <label class="field"><span>{{ t("settings.newEmail") }}</span><input v-model="newEmail" type="email" autocomplete="email" /></label>
+              <label v-if="profile?.twoFactorEnabled" class="field"><span>{{ t("auth.twoFactorCode") }}</span><input v-model="emailTwoFactorToken" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
           <p v-if="emailError" class="form-error">{{ emailError }}</p>
           <m3e-button variant="filled" type="submit" :disabled="emailBusy">{{ t("settings.changeEmail") }}</m3e-button>
         </form>
@@ -312,8 +317,9 @@ onMounted(async () => {
             <label class="switch-field"><input v-model="kdfMode" type="radio" value="argon2id" :disabled="!argon2idSupported" /><span>Argon2id</span></label>
             <template v-if="kdfMode === 'argon2id'">
               <div class="field-pair">
-                <label class="field"><span>{{ t("settings.kdfMemory") }}</span><select v-model.number="kdfMemoryMiB"><option :value="64">64 MiB</option><option :value="128">128 MiB</option><option :value="256">256 MiB</option><option :value="512">512 MiB</option></select></label>
-                <label class="field"><span>{{ t("settings.kdfParallelism") }}</span><select v-model.number="kdfParallelism"><option :value="1">1</option><option :value="2">2</option><option :value="4">4</option><option :value="8">8</option></select></label>
+                <label class="field"><span>{{ t("settings.kdfArgonIterations") }}</span><select v-model.number="kdfArgonIterations"><option v-for="passes in [1, 2, 3, 4, 5, 10]" :key="passes" :value="passes">{{ passes }}</option></select></label>
+                <label class="field"><span>{{ t("settings.kdfMemory") }}</span><select v-model.number="kdfMemoryMiB"><option :value="64">64 MiB</option><option :value="128">128 MiB</option><option :value="256">256 MiB</option><option :value="512">512 MiB</option><option :value="1024">1024 MiB</option></select></label>
+                <label class="field"><span>{{ t("settings.kdfParallelism") }}</span><select v-model.number="kdfParallelism"><option :value="1">1</option><option :value="2">2</option><option :value="4">4</option><option :value="8">8</option><option :value="16">16</option></select></label>
               </div>
             </template>
           </fieldset>

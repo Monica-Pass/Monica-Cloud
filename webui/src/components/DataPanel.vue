@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import { t, type MessageKey } from "../i18n";
 import { utf8 } from "../lib/crypto";
-import { userKey } from "../lib/session";
+import { client, userKey } from "../lib/session";
 import { ImportError, exportFileName, exportVault, importVault, previewImport, type ImportPreview } from "../lib/transfer";
 import { saveFile, syncVault, vault } from "../lib/vault";
 import { errorMessage, toast, toastError } from "../lib/ui";
@@ -75,7 +75,7 @@ async function doImport() {
   if (!preview.value) return;
   importing.value = true;
   try {
-    const count = await importVault(preview.value, userKey.value!.key);
+    const count = await importVault(preview.value, userKey.value!.key, client);
     await syncVault();
     toast(t("data.imported", { items: count }));
     preview.value = null;

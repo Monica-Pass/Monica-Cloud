@@ -433,7 +433,7 @@ export class MonicaClient {
    * Change the sign-in address. Keys derive from the address, so the same master password is
    * re-derived for it; every session is logged out.
    */
-  async changeEmail(currentPassword: string, newEmail: string, userKey: mc.UserKey) {
+  async changeEmail(currentPassword: string, newEmail: string, userKey: mc.UserKey, twoFactorToken?: string) {
     const email = this.session!.account.email;
     const kdf = mc.kdfFromJson(this.session!);
     const current = await mc.deriveMasterKeys(email, currentPassword, kdf);
@@ -441,6 +441,7 @@ export class MonicaClient {
     const profile = await this.request<Profile>("POST", "/accounts/email", {
       body: {
         authHash: current.authHash,
+        ...(twoFactorToken ? { twoFactorToken } : {}),
         newEmail,
         newAuthHash: next.authHash,
         newProtectedUserKey: await mc.encryptBytes(next.wrapKey, userKey.raw)
@@ -472,8 +473,9 @@ export class MonicaClient {
     return this.request<{ secret: string; uri: string }>("POST", "/accounts/two-factor/setup", { body: { account } });
   }
 
-  twoFactorEnable(secret: string, code: string) {
-    return this.request<Profile>("POST", "/accounts/two-factor/enable", { body: { secret, code } });
+  async twoFactorEnable(secret: string, code: string, masterPassword: string) {
+    const keys = await mc.deriveMasterKeys(this.session!.account.email, masterPassword, mc.kdfFromJson(this.session!));
+    return this.request<Profile>("POST", "/accounts/two-factor/enable", { body: { authHash: keys.authHash, secret, code } });
   }
 
   twoFactorDisable(masterPassword: string, code: string) {

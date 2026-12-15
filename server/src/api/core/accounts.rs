@@ -125,6 +125,7 @@ async fn change_password(
     if !is_enc_string(&data.new_protected_user_key, 512) {
         err!(BadRequest, "newProtectedUserKey is not a v1 EncString");
     }
+    let authenticated_stamp = auth.user.security_stamp.clone();
     verify_current(&auth.user, data.auth_hash).await?;
 
     let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
@@ -137,6 +138,10 @@ async fn change_password(
     state
         .db
         .write(move |conn| {
+            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if current.security_stamp != authenticated_stamp {
+                err!(Unauthorized, "account changed during password change; please try again");
+            }
             let mut user = user;
             user.password_hash = new_hash;
             user.akey = data.new_protected_user_key;
@@ -161,6 +166,8 @@ async fn change_password(
 #[serde(rename_all = "camelCase")]
 struct EmailData {
     auth_hash: String,
+    /// Required with `code` when two-factor authentication is enabled.
+    two_factor_token: Option<String>,
     new_email: String,
     /// The client re-derives its keys with the new address as salt (protocol §1.1) and sends
     /// the resulting values.
@@ -170,6 +177,17 @@ struct EmailData {
 
 async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): ApiJson<EmailData>) -> JsonResult {
     verify_current(&auth.user, data.auth_hash).await?;
+    if let Some(sealed) = auth.user.totp_secret.as_deref() {
+        let Some(secret) = state.signing.open(sealed) else {
+            err!(Internal, "the second factor of this account cannot be read");
+        };
+        let Some(code) = data.two_factor_token.as_deref() else {
+            err!(TwoFactorRequired);
+        };
+        if !totp::verify(&secret, code, unix_now()) {
+            err!(BadRequest, "invalid two-factor token");
+        }
+    }
     let new_email = normalize_email(&data.new_email);
     if !is_valid_email(&new_email) {
         err!(BadRequest, "invalid email address");
@@ -185,6 +203,8 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     let verification_token = verification_required(state.mailer.clone()).then(|| crypto::random_token::<32>());
     let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
     let email_verified = verification_hash.is_none();
+    let authenticated_stamp = auth.user.security_stamp.clone();
+    let authenticated_totp = auth.user.totp_secret.clone();
     let Auth {
         user,
         ip,
@@ -197,6 +217,10 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     let user = state
         .db
         .write(move |conn| {
+            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if current.security_stamp != authenticated_stamp || current.totp_secret != authenticated_totp {
+                err!(Unauthorized, "account changed during email change; please try again");
+            }
             if new_email != user.email && User::find_by_email(conn, &new_email)?.is_some() {
                 err!(BadRequest, "an account with this email already exists");
             }
@@ -206,7 +230,11 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
             user.akey = data.new_protected_user_key;
             user.email_verified = email_verified;
             user.email_verification_hash = verification_hash;
-            user.email_verification_sent_at = if email_verified { None } else { Some(now()) };
+            user.email_verification_sent_at = if email_verified {
+                None
+            } else {
+                Some(now())
+            };
             // Keys are derived from the address, so every other device must log in again.
             user.rotate_security_stamp();
             user.save(conn)?;
@@ -280,7 +308,7 @@ async fn resend_verification(State(state): State<AppState>, ClientIp(ip): Client
         err!(BadRequest, "email is required");
     };
     let email = normalize_email(&email);
-    let keys = [ratelimit::ip_key("resend-verify", &ip), format!("resend-account:{email}")];
+    let keys = [ratelimit::ip_key("resend-verify", &ip), ratelimit::account_key_for("resend-verify", &email)];
     let limits = state.limits;
     let token = crypto::random_token::<32>();
     let hash = crypto::sha256_hex(token.as_bytes());
@@ -312,24 +340,24 @@ async fn resend_verification(State(state): State<AppState>, ClientIp(ip): Client
     Ok(Json(json!({})))
 }
 
-#[derive(Deserialize)]
-struct TwoFactorSetupData {
-    account: Option<String>,
-}
-
 /// Starts enrolment: returns a fresh secret for an authenticator app. Nothing is stored until
 /// [`enable_two_factor`] confirms it with a valid code.
-async fn setup_two_factor(ApiJson(data): ApiJson<TwoFactorSetupData>) -> JsonResult {
+async fn setup_two_factor(auth: Auth) -> JsonResult {
+    if auth.user.two_factor_enabled() {
+        err!(BadRequest, "two-factor authentication is already enabled");
+    }
     let secret = totp::new_secret();
     Ok(Json(json!({
         "secret": totp::encode_secret(&secret),
-        "uri": totp::otpauth_uri(&secret, data.account.as_deref().unwrap_or("Monica Cloud"), "Monica Cloud"),
+        "uri": totp::otpauth_uri(&secret, &auth.user.email, "Monica Cloud"),
     })))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TwoFactorData {
+    /// Require current password confirmation before enabling a new authenticator.
+    auth_hash: String,
     secret: String,
     code: String,
 }
@@ -339,6 +367,8 @@ async fn enable_two_factor(
     auth: Auth,
     ApiJson(data): ApiJson<TwoFactorData>,
 ) -> JsonResult {
+    verify_current(&auth.user, data.auth_hash).await?;
+    let authenticated_stamp = auth.user.security_stamp.clone();
     let secret =
         totp::decode_secret(&data.secret).ok_or_else(|| Error::BadRequest("secret is not valid base32".into()))?;
     if secret.len() < 10 {
@@ -357,6 +387,10 @@ async fn enable_two_factor(
     let user = state
         .db
         .write(move |conn| {
+            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if current.security_stamp != authenticated_stamp || current.two_factor_enabled() {
+                err!(Unauthorized, "account changed during two-factor setup; please try again");
+            }
             user.totp_secret = Some(sealed);
             user.save(conn)?;
             Event::new(Some(&user.uuid), &user.email, "account.two_factor_enable", &user.uuid, &ip)
@@ -382,7 +416,9 @@ async fn disable_two_factor(
     ApiJson(data): ApiJson<DisableTwoFactorData>,
 ) -> JsonResult {
     verify_current(&auth.user, data.auth_hash).await?;
-    let Some(secret) = auth.user.totp_secret.as_deref().and_then(|sealed| state.signing.open(sealed)) else {
+    let authenticated_stamp = auth.user.security_stamp.clone();
+    let sealed_secret = auth.user.totp_secret.clone();
+    let Some(secret) = sealed_secret.as_deref().and_then(|sealed| state.signing.open(sealed)) else {
         err!(BadRequest, "two-factor authentication is not enabled");
     };
     if !totp::verify(&secret, &data.code, unix_now()) {
@@ -397,6 +433,10 @@ async fn disable_two_factor(
     let user = state
         .db
         .write(move |conn| {
+            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if current.security_stamp != authenticated_stamp || current.totp_secret != sealed_secret {
+                err!(Unauthorized, "account changed during two-factor change; please try again");
+            }
             user.totp_secret = None;
             user.save(conn)?;
             Event::new(Some(&user.uuid), &user.email, "account.two_factor_disable", &user.uuid, &ip)
@@ -419,6 +459,7 @@ struct DeleteData {
 }
 
 async fn delete_account(State(state): State<AppState>, auth: Auth, ApiJson(data): ApiJson<DeleteData>) -> JsonResult {
+    let authenticated_stamp = auth.user.security_stamp.clone();
     verify_current(&auth.user, data.auth_hash).await?;
     let Auth {
         user,
@@ -428,6 +469,10 @@ async fn delete_account(State(state): State<AppState>, auth: Auth, ApiJson(data)
     let blobs = state
         .db
         .write(move |conn| {
+            let current = User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if current.security_stamp != authenticated_stamp {
+                err!(Unauthorized, "account changed during deletion; please try again");
+            }
             if user.role == ROLE_OWNER && User::count_owners(conn)? == 1 && User::count(conn)? > 1 {
                 err!(Forbidden, "you are the only owner; promote another owner before deleting this account");
             }

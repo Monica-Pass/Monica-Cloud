@@ -366,6 +366,7 @@ export const en = {
   "settings.vaultTimeout": "Lock after inactivity",
   "settings.timeoutMinutes": "{minutes} minutes",
   "settings.kdfIterations": "PBKDF2 iterations",
+  "settings.kdfArgonIterations": "Argon2id passes",
   "settings.kdfMemory": "Argon2id memory",
   "settings.kdfParallelism": "Argon2id parallelism",
 
@@ -391,6 +392,7 @@ export const en = {
   "import.unsupported": "This file is not a Monica Cloud export, or its version is not supported.",
   "import.wrongPassphrase": "The passphrase does not match this file.",
   "import.unrecognized": "The file is not a recognised export. Use a Monica Cloud export, a Bitwarden JSON or CSV export, or a KeePass CSV export.",
+  "import.tooManyFolders": "This import contains more than 2,000 folders.",
 
   "admin.requireEmailVerification": "New accounts must verify their email address",
   "admin.emailVerificationNeedsSmtp": "Needs SMTP: set SMTP_HOST on the server to verify email addresses.",

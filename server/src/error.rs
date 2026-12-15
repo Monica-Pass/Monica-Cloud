@@ -96,6 +96,7 @@ impl IntoResponse for Error {
             body["twoFactorProviders"] = json!(["totp"]);
         }
         let mut response = (status, Json(body)).into_response();
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if status == StatusCode::UNAUTHORIZED {
             response
                 .headers_mut()

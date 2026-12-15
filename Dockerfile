@@ -25,13 +25,13 @@ RUN apt-get update \
 WORKDIR /src/server
 COPY server/ ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/server/target \
-    cargo build --release --locked \
-    && cp target/release/monica-cloud /usr/local/bin/monica-cloud-sqlite
+    --mount=type=cache,id=server-target-sqlite,target=/src/server/target \
+    cargo build --manifest-path /src/server/Cargo.toml --release --locked \
+    && cp /src/server/target/release/monica-cloud /usr/local/bin/monica-cloud-sqlite
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/server/target \
-    cargo build --release --locked --no-default-features --features postgres \
-    && cp target/release/monica-cloud /usr/local/bin/monica-cloud-postgres
+    --mount=type=cache,id=server-target-postgres,target=/src/server/target \
+    cargo build --manifest-path /src/server/Cargo.toml --release --locked --no-default-features --features postgres \
+    && cp /src/server/target/release/monica-cloud /usr/local/bin/monica-cloud-postgres
 
 FROM debian:${DEBIAN_VERSION}-slim
 RUN apt-get update \
@@ -48,10 +48,10 @@ USER monica
 ENV DATA_FOLDER=/data \
     WEB_VAULT_FOLDER=/app/web-vault \
     ADDRESS=0.0.0.0 \
-    PORT=80
+    PORT=8000
 VOLUME /data
-EXPOSE 80
-HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD curl -fsS "http://127.0.0.1:${PORT}/alive" || exit 1
+EXPOSE 8000
+HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD-SHELL curl -fsS "http://127.0.0.1:${PORT}/alive" || exit 1
 LABEL org.opencontainers.image.title="Monica Cloud" \
     org.opencontainers.image.description="Zero-knowledge sync server and web vault for Monica Pass (SQLite and PostgreSQL builds)" \
     org.opencontainers.image.source="https://github.com/Monica-Pass/Monica-Cloud" \

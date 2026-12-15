@@ -9,6 +9,7 @@
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview --host 127.0.0.1",
     "e2e": "node scripts/e2e.ts",
+    "test:transfer": "node scripts/transfer.ts",
     "vectors": "node scripts/vectors.ts"
   },
   "dependencies": {

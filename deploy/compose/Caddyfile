@@ -1,0 +1,19 @@
+{$DOMAIN} {
+	encode zstd gzip
+	# Chunks are small, but leave room for larger encrypted uploads and protocol growth.
+	request_body {
+		max_size 512MB
+	}
+	reverse_proxy server:8000 {
+		# The server trusts X-Real-IP only because the internal network has no public route.
+		header_up X-Real-IP {http.request.remote.host}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+}

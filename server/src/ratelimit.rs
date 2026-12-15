@@ -6,6 +6,7 @@
 //! read-modify-write below cannot race.
 
 use crate::{
+    crypto,
     db::{Conn, models::RateLimit},
     error::{ApiResult, Error},
     util::now,
@@ -34,9 +35,14 @@ impl Limits {
     }
 }
 
-/// Key for attempts on a single login (account), whichever IP they come from.
+/// Key for attempts on one account under a purpose-specific limit. The address itself never
+/// lands in the rate-limit table; only its SHA-256 digest does.
+pub fn account_key_for(purpose: &str, account: &str) -> String {
+    format!("{purpose}-account:{}", crypto::sha256_hex(account.as_bytes()))
+}
+
 pub fn account_key(email: &str) -> String {
-    format!("login-account:{email}")
+    account_key_for("login", email)
 }
 
 /// Key for attempts from one client IP.
@@ -68,9 +74,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_are_namespaced() {
+    fn keys_are_namespaced_without_storing_email_addresses() {
         assert_eq!(ip_key("login", "10.0.0.1"), "login-ip:10.0.0.1");
-        assert_eq!(account_key("Me@Example.com"), "login-account:Me@Example.com");
+        let account = account_key("Me@Example.com");
+        assert!(account.starts_with("login-account:"));
+        assert!(!account.contains('@'));
+        assert_eq!(account_key("Me@Example.com"), account);
         assert_ne!(ip_key("login", "10.0.0.1"), ip_key("register", "10.0.0.1"));
     }
 }

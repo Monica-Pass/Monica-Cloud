@@ -3,6 +3,7 @@
 use data_encoding::BASE32_NOPAD;
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
+use subtle::ConstantTimeEq;
 
 pub const STEP_SECS: u64 = 30;
 pub const DIGITS: u32 = 6;
@@ -44,7 +45,8 @@ pub fn verify(secret: &[u8], token: &str, time: u64) -> bool {
         return false;
     }
     let current = time / STEP_SECS;
-    (current.saturating_sub(SKEW)..=current + SKEW).any(|counter| code(secret, counter * STEP_SECS) == token)
+    (current.saturating_sub(SKEW)..=current + SKEW)
+        .any(|counter| bool::from(code(secret, counter * STEP_SECS).as_bytes().ct_eq(token.as_bytes())))
 }
 
 /// `otpauth://` URI for authenticator apps to scan.

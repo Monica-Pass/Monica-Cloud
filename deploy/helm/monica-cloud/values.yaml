@@ -8,12 +8,15 @@ image:
   # Registry credentials, when the image is private.
   pullSecrets: []
 
-# Two replicas already give zero-downtime rollouts; PostgreSQL and S3 storage let it scale out.
-replicaCount: 2
+# A single replica with a persistent local blob store is safe by default. Set S3_BUCKET and
+# increase replicaCount only when an S3-compatible object store is configured.
+replicaCount: 1
 
 # Non-secret environment variables of the server (see server/.env.example):
-# DOMAIN, SIGNUPS_ALLOWED, SMTP_HOST, S3_BUCKET, LOG_LEVEL, ...
-env: {}
+# DOMAIN, SIGNUPS_ALLOWED, SMTP_HOST, S3_BUCKET, LOG_LEVEL, METRICS_ENABLED=true, ...
+# Metrics are disabled by default; enable only with METRICS_TOKEN and a private scrape path.
+env:
+  METRICS_ENABLED: "false"
 
 # Secret environment variables of the server. `JWT_SECRET` must be the same for every replica
 # and is generated once when left empty. Use it for DATABASE_URL (with its password),
@@ -40,7 +43,7 @@ storage:
   # live on a `data` volume that every replica needs to share; the chart creates one only when
   # `persistence.enabled` is true and no S3_BUCKET is configured.
   persistence:
-    enabled: false
+    enabled: true
     size: 10Gi
     storageClassName: ""
 
@@ -60,7 +63,12 @@ ingress:
     #   hosts: [cloud.example.com]
     []
 
-resources: {}
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
 nodeSelector: {}
 tolerations: []
 affinity: {}
@@ -78,6 +86,10 @@ securityContext:
   capabilities:
     drop: [ALL]
   readOnlyRootFilesystem: true
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
 
 serviceAccount:
   create: true

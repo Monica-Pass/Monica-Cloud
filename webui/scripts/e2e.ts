@@ -78,6 +78,9 @@ await step("config is public", async () => {
   const config = await owner.config();
   assert.equal(config.protocolVersion, 1);
   assert.equal(config.kdf, 0);
+  assert.equal(config.features.includes("two-factor-totp"), true);
+  assert.equal(config.features.includes("argon2id-kdf"), true);
+  assert.equal(config.emailEnabled, false);
 });
 
 await step("register owner and member", async () => {

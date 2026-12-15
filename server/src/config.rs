@@ -167,7 +167,7 @@ impl Config {
             log_level: get_env("LOG_LEVEL").unwrap_or_else(|| "info".into()),
 
             jwt_secret: get_env("JWT_SECRET"),
-            metrics_enabled: parse_env("METRICS_ENABLED", true),
+            metrics_enabled: parse_env("METRICS_ENABLED", false),
             metrics_token: get_env("METRICS_TOKEN"),
             access_log: parse_env("ACCESS_LOG", true),
             s3: get_env("S3_BUCKET").map(|bucket| S3Config {
@@ -230,7 +230,7 @@ impl RuntimeSettings {
             sends_allowed: config.sends_allowed,
             default_quota_bytes: config.user_quota_mb.map(|mb| mb.saturating_mul(1024 * 1024)),
             event_retention_days: config.event_retention_days,
-            require_email_verification: config.require_email_verification,
+            require_email_verification: config.smtp.is_some() && config.require_email_verification,
         }
     }
 

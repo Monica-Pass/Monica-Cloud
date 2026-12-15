@@ -48,18 +48,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+          --health-start-period 10s
       s3:
-        image: adobe/s3mock:latest
+        image: adobe/s3mock:5.2.3
         env:
-          S3MOCK_INITIAL_BUCKETS: monica-cloud
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: monica-cloud
         ports:
           - 9090:9090
     env:
       MONICA_TEST_DATABASE_URL: ${{ matrix.test_database_url }}
       MONICA_TEST_S3_BUCKET: ${{ matrix.test_bucket }}
       MONICA_TEST_S3_ENDPOINT: http://127.0.0.1:9090
-      MONICA_TEST_S3_ACCESS_KEY_ID: minioadmin
-      MONICA_TEST_S3_SECRET_ACCESS_KEY: minioadmin
+      MONICA_TEST_S3_ACCESS_KEY_ID: foo
+      MONICA_TEST_S3_SECRET_ACCESS_KEY: bar
+      METRICS_ENABLED: "true"
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -73,7 +75,7 @@ jobs:
         if: matrix.test_bucket != ''
         run: |
           for _ in $(seq 1 30); do
-            if curl -sS -o /dev/null http://127.0.0.1:9090/; then exit 0; fi
+            if curl -fsS http://127.0.0.1:9090/favicon.ico > /dev/null; then exit 0; fi
             sleep 2
           done
           echo "S3 mock did not become ready" && exit 1
@@ -118,6 +120,9 @@ jobs:
       - name: Build
         working-directory: webui
         run: npm run build
+      - name: Vault transfer tests
+        working-directory: webui
+        run: npm run test:transfer
 
   e2e:
     name: e2e (${{ matrix.backend }})
@@ -131,14 +136,14 @@ jobs:
             database_url: ""
           - backend: postgres
             cargo_features: postgres
-            database_url: postgres://monica:monica@127.0.0.1:5432/monica_e2e
+            database_url: postgres://monica:monica@127.0.0.1:5432/postgres
     services:
       postgres:
         image: postgres:17-alpine
         env:
           POSTGRES_USER: monica
           POSTGRES_PASSWORD: monica
-          POSTGRES_DB: monica_e2e
+          POSTGRES_DB: postgres
         ports:
           - 5432:5432
         options: >-
@@ -209,13 +214,14 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/amd64
           load: true
           tags: monica-cloud:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Start container
         run: |
-          docker run -d --name monica-cloud -p 8080:80 -e LOGIN_RATELIMIT_PER_MINUTE=200 monica-cloud:ci
+          docker run -d --name monica-cloud -p 8080:8000 -e LOGIN_RATELIMIT_PER_MINUTE=200 monica-cloud:ci
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/alive > /dev/null; then break; fi
             sleep 1
@@ -228,6 +234,9 @@ jobs:
           test -n "$user" && test "$user" != "root"
       - name: WebUI is served
         run: curl -fsS http://127.0.0.1:8080/ | grep -qi 'monica'
+      - name: Image contains both database binaries
+        run: |
+          docker run --rm --entrypoint /bin/sh monica-cloud:ci -c 'test -x /app/monica-cloud-sqlite && test -x /app/monica-cloud-postgres'
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -264,8 +273,31 @@ jobs:
         if: always()
         run: docker logs monica-cloud-postgres
 
+  deploy:
+    name: deployment manifests
+    needs: [server, webui, e2e, docker]
+    runs-on: ubuntu-latest
+    env:
+      DOMAIN: cloud.example.com
+      POSTGRES_PASSWORD: ci-only-password
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Helm chart
+        run: |
+          helm lint deploy/helm/monica-cloud
+          helm template test deploy/helm/monica-cloud > /dev/null
+          helm template test deploy/helm/monica-cloud --set replicaCount=1,storage.persistence.enabled=true > /dev/null
+          helm template test deploy/helm/monica-cloud --set database.embedded.enabled=false,secrets.DATABASE_URL=postgresql://u:p@db:5432/d > /dev/null
+      - name: Compose stack
+        run: docker compose -f deploy/compose/docker-compose.yml config --quiet
+
   audit:
     name: dependency audit
+    needs: [server, webui]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

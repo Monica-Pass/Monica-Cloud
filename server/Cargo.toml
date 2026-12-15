@@ -18,7 +18,9 @@ default = ["sqlite"]
 # PostgreSQL for deployments whose instances share one database. The other backend is selected
 # with `--no-default-features --features postgres`.
 sqlite = ["diesel/sqlite", "diesel_migrations/sqlite", "dep:libsqlite3-sys"]
-postgres = ["diesel/postgres", "diesel_migrations/postgres"]
+# SQLite is also enabled for Diesel's `check_for_backend(Sqlite)` derives in the shared models;
+# the selected connection type and migrations remain PostgreSQL.
+postgres = ["diesel/postgres", "diesel/sqlite", "diesel_migrations/postgres", "diesel_migrations/sqlite", "dep:libsqlite3-sys"]
 
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }

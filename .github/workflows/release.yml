@@ -1,0 +1,131 @@
+name: Release
+
+# Builds the multi-arch container image, publishes it to GHCR with the chart, and
+# creates the GitHub Release for a `v<semver>` tag.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE: ghcr.io/monica-pass/monica-cloud
+  CHART: ghcr.io/monica-pass/charts/monica-cloud
+
+jobs:
+  build:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native runners per architecture: cross-compiling under emulation is far slower.
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Chart version and image tag
+        id: meta
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          chart=$(grep '^version:' deploy/helm/monica-cloud/Chart.yaml | awk '{print $2}')
+          app=$(grep '^appVersion:' deploy/helm/monica-cloud/Chart.yaml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "$chart" != "$version" ] || [ "$app" != "$version" ]; then
+            echo "::error::Chart.yaml version/appVersion ($chart/$app) must match the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          # The per-architecture digest is a single manifest; the publisher assembles the multi-arch index.
+          provenance: false
+          sbom: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+          build-args: |
+            RUST_VERSION=1
+      - name: Export digest
+        run: |
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests-${{ matrix.arch }}"
+          printf '%s' "$digest" > "/tmp/digests-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests-${{ matrix.arch }}
+          retention-days: 1
+
+  publish:
+    name: publish image, chart and release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Merge the per-architecture images
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          tags=(--tag "$IMAGE:$version")
+          if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            tags+=(--tag "$IMAGE:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" --tag "$IMAGE:${BASH_REMATCH[1]}")
+          else
+            echo "::error::tag must be v<major>.<minor>.<patch>" && exit 1
+          fi
+          sources=()
+          for file in /tmp/digests/digests-*; do
+            digest=$(cat "$file")
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "invalid image digest in $file"; exit 1; }
+            sources+=("$IMAGE@$digest")
+          done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          # `latest` only moves on a stable release.
+          docker buildx imagetools create --tag "$IMAGE:latest" "${sources[@]}"
+          docker buildx imagetools inspect "$IMAGE:$version"
+      - name: Publish the Helm chart
+        run: |
+          helm lint deploy/helm/monica-cloud
+          helm package deploy/helm/monica-cloud --destination /tmp/chart
+          helm push /tmp/chart/*.tgz "oci://${CHART%/*}"
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes=$(awk -v v="$version" '/^## /{ if (found) exit; found = ($2 == "v" v || $2 == v) } found' CHANGELOG.md)
+          if [ -n "$notes" ]; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          fi

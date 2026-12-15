@@ -24,9 +24,9 @@ export const isAdmin = computed(() => account.value?.role === "owner" || account
 export const lastEmail = ref(safeGet(localStorage, EMAIL_KEY) ?? "");
 
 /** Minutes of inactivity before the vault locks; persisted per browser. */
-export const vaultTimeout = ref(readTimeout());
 const TIMEOUT_KEY = "monica.vaultTimeout";
 export const timeoutOptions = [1, 5, 15, 30, 60, 240];
+export const vaultTimeout = ref(readTimeout());
 
 function readTimeout(): number {
   const stored = Number(safeGet(localStorage, TIMEOUT_KEY));

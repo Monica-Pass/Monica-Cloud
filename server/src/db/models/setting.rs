@@ -21,7 +21,13 @@ impl ServerSettings {
             .optional()?;
         if let Some(raw) = stored {
             match serde_json::from_str::<RuntimeSettings>(&raw) {
-                Ok(settings) => RuntimeSettings::replace(settings),
+                Ok(mut settings) => {
+                    // A stale setting from before SMTP was removed must not block every admin save.
+                    if crate::CONFIG.smtp.is_none() {
+                        settings.require_email_verification = false;
+                    }
+                    RuntimeSettings::replace(settings);
+                }
                 Err(e) => tracing::warn!("ignoring unreadable stored settings: {e}"),
             }
         }

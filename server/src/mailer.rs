@@ -145,6 +145,9 @@ pub fn new_sign_in(to: &str, device: &str, ip: &str, time: &str) -> OutgoingEmai
 }
 
 pub fn email_changed(to: &str, new_email: &str, time: &str) -> OutgoingEmail {
+    let old_html = html_escape(to);
+    let new_html = html_escape(new_email);
+    let time_html = html_escape(time);
     OutgoingEmail {
         to: to.into(),
         subject: "The sign-in email of your Monica Cloud account changed".into(),
@@ -152,7 +155,7 @@ pub fn email_changed(to: &str, new_email: &str, time: &str) -> OutgoingEmail {
             "The sign-in email of your Monica Cloud account was changed from {to} to {new_email} at {time}.\n\nYou did not do this? Sign in with the old address if it still works, or ask the server administrator for help."
         ),
         html: format!(
-            "<p>The sign-in email of your Monica Cloud account was changed from {to} to {new_email} at {time}.</p><p>You did not do this? Sign in with the old address if it still works, or ask the server administrator for help.</p>"
+            "<p>The sign-in email of your Monica Cloud account was changed from {old_html} to {new_html} at {time_html}.</p><p>You did not do this? Sign in with the old address if it still works, or ask the server administrator for help.</p>"
         ),
     }
 }

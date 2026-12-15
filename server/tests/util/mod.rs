@@ -78,9 +78,11 @@ impl Api {
     }
 
     fn finish(state: AppState, data: tempfile::TempDir, mailbox: Option<Arc<RecordingMailer>>) -> Self {
+        let db = state.db.clone();
+        let router = router(state);
         Self {
-            router: router(state),
-            db: state.db.clone(),
+            router,
+            db,
             mailbox,
             _data: data,
         }
@@ -237,8 +239,7 @@ fn test_database_url(data: &Path) -> String {
         let admin =
             std::env::var("MONICA_TEST_DATABASE_URL").expect("set MONICA_TEST_DATABASE_URL for PostgreSQL test runs");
         let name = format!("monica_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let mut connection =
-            diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
+        let mut connection = diesel::PgConnection::establish(&admin).expect("MONICA_TEST_DATABASE_URL must be reachable");
         diesel::sql_query(format!("CREATE DATABASE {name}"))
             .execute(&mut connection)
             .expect("creating a test database needs CREATE privileges");

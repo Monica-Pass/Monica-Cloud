@@ -1,63 +1,48 @@
 # Monica Cloud
 
-Self-hosted, zero-knowledge sync server and web vault for Monica Pass — what vaultwarden is to
-Bitwarden, but with Monica's own protocol. Monica apps log in with a custom server URL (like a
-self-hosted Bitwarden), and items are end-to-end encrypted on each device.
+Zero-knowledge sync server and web vault for Monica Pass. Clients derive keys locally; the server stores encrypted records and operational metadata. Monica Cloud is self-hosted software, **not a hosted SaaS operator**: the deployer supplies the domain, HTTPS, PostgreSQL, S3, SMTP, backups, monitoring and support boundary.
 
-```text
-.
-├── docs/protocol.zh-CN.md        sync protocol v1 (crypto + API), the contract for server, WebUI and apps
-├── docs/ce-integration.zh-CN.md  how Monica for Android (CE) syncs with Monica Cloud
-├── server/                       Rust server (axum + diesel/SQLite), vaultwarden-style layout
-├── webui/                        Vue 3 + m3e web vault, decrypts in the browser
-└── Dockerfile                    single image: server + built WebUI, data in /data
+## Deployment modes
+
+| Mode | Database | Blob storage | Server replicas |
+| --- | --- | --- | --- |
+| Single host | SQLite or PostgreSQL | Local persistent volume | 1 |
+| Horizontal deployment | PostgreSQL | S3-compatible bucket | 2+; all replicas share JWT secret and config |
+
+Do not run multiple replicas against shared SQLite or local blob files. See [deployment](docs/deployment.zh-CN.md), [operations/backup](docs/operations.zh-CN.md) and the [security model](docs/security-model.zh-CN.md).
+
+## Features
+
+- Accounts, first-account owner bootstrap, email verification/notices when SMTP is configured, device sessions, password change and account deletion.
+- Client-side PBKDF2-SHA256 and Argon2id key derivation; optional authenticator-app TOTP; encrypted items, folders, attachments and Sends.
+- Full/incremental sync, per-account revisions, conflict responses, trash/tombstones, device list, audit events and an administration console.
+- Web vault with local unlock, inactivity timeout, encrypted Monica Cloud export/import, Bitwarden JSON/CSV and KeePass CSV import, zh-CN and English.
+- SQLite single-instance and PostgreSQL multi-instance server builds; local or S3-compatible blob storage; shared DB rate limits and leased maintenance jobs.
+- Readiness/liveness, Prometheus metrics, request ids and structured access logging.
+
+The WebUI does not export attachments or Sends. There is no organization sharing, WebAuthn, MFA recovery-code flow, hosted control plane, billing, managed backup service or SLA. Do not promise these capabilities to customers; see the security model for deployment requirements.
+
+## Production deployment
+
+The production Compose example includes PostgreSQL and Caddy TLS termination:
+
+```sh
+cd deploy/compose
+cp .env.example .env
+# Generate independent secrets; place values in .env, never commit it.
+openssl rand -hex 32
+docker compose pull
+docker compose up -d
 ```
 
-## Quick start
+Set a real domain, `JWT_SECRET`, PostgreSQL password, and SMTP relay settings in `.env`. Without SMTP, email verification and notifications are disabled. The default Compose mode runs one server; configure S3 before adding replicas. Kubernetes users can install the chart from the GitHub Container Registry after a release. Full steps: [deployment guide](docs/deployment.zh-CN.md).
 
-```bash
-cd webui && npm ci && npm run build && cd ..
-cd server && WEB_VAULT_FOLDER=../webui/dist cargo run
-# open http://127.0.0.1:8000 — the first account becomes the server owner
-```
+## Build and verification
 
-Docker:
+All release builds and project checks run in GitHub Actions: formatting, Clippy, Rust tests for SQLite and PostgreSQL, router/API integration tests, WebUI typecheck/build, protocol E2E, container smoke tests for both backends, Helm/Compose validation, CodeQL and dependency audits. The tagged release workflow publishes `linux/amd64` and `linux/arm64` images plus the matching Helm chart.
 
-```bash
-docker build -t monica-cloud .
-docker run -d --name monica-cloud -v monica-data:/data -p 8000:80 monica-cloud
-```
+For a deployer, runtime configuration is documented in [`server/.env.example`](server/.env.example). Before accepting accounts, complete the restore drill in [operations](docs/operations.zh-CN.md).
 
-Put it behind HTTPS (Caddy, nginx, Traefik) before using it from other devices: WebCrypto only
-runs on secure origins, so the WebUI works on `localhost` or `https://` only.
+## Security reports and license
 
-## What works
-
-| Area | Status |
-| --- | --- |
-| Accounts: register (first user = owner), PBKDF2 prelogin, login, refresh-token rotation, logout | done |
-| Zero-knowledge keys: authHash + Argon2id, wrapped account key, per-item keys, password change without re-encryption | done |
-| Items: 10 Monica types, folders, favorites, archive, trash, bulk actions, bulk import for first upload | done |
-| Sync: full and incremental (`since` + tombstones), per-user monotonic revisions, optimistic concurrency (409 + server copy) | done |
-| Attachments: chunked AES-GCM files, quota, streaming upload/download | done |
-| Send: text/file, password, open limit, expiry, public receive page with key in the URL fragment | done |
-| Devices, audit log, admin console (users, roles, quotas, policies, diagnostics) | done |
-| WebUI: three-pane vault, live TOTP, editor, Send, settings, admin, zh-CN/en, light/dark, phone layout | done |
-| Monica for Android (CE): custom-server login, two-way sync of the Monica-local vault, background sync | done on CE branch `feat/monica-cloud` — see `docs/ce-integration.zh-CN.md` |
-| Attachments in the Android app (both directions) | done |
-| Send in the Android app | next |
-| Two-factor login, organizations/sharing, push notifications, Argon2id KDF | planned (protocol §6) |
-
-## Tests
-
-```bash
-cd server && cargo clippy --all-targets -- -D warnings && cargo test
-cd webui && npm run typecheck
-# protocol end-to-end against a throw-away server:
-cd server && DATA_FOLDER=/tmp/mc LOGIN_RATELIMIT_PER_MINUTE=200 cargo run &
-cd webui && MONICA_URL=http://127.0.0.1:8000 npm run e2e
-```
-
-## License
-
-AGPL-3.0. See `LICENSE`.
+Report vulnerabilities privately using GitHub Security Advisories; see [`SECURITY.md`](SECURITY.md). Licensed under AGPL-3.0-only; see [`LICENSE`](LICENSE).

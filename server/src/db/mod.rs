@@ -2,7 +2,7 @@ pub mod models;
 pub mod schema;
 
 use diesel::{
-    Connection,
+    Connection, RunQueryDsl,
     r2d2::{self, ConnectionManager},
 };
 #[cfg(feature = "sqlite")]
@@ -68,8 +68,8 @@ impl Db {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
         {
             use diesel::Connection;
-            let mut conn =
-                Conn::establish(database_url).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+            let backend = if cfg!(feature = "postgres") { "PostgreSQL" } else { "SQLite" };
+            let mut conn = Conn::establish(database_url).map_err(|e| format!("cannot open {backend} database: {e}"))?;
             #[cfg(feature = "sqlite")]
             // WAL mode is persistent; switch once here.
             conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
@@ -78,12 +78,12 @@ impl Db {
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
-                .map_err(|e| format!("migration failed: {e}"))?;
+                .map_err(|e| format!("migration lock failed: {e}"))?;
             let migrated = conn.run_pending_migrations(MIGRATIONS);
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
-                .map_err(|e| format!("migration failed: {e}"))?;
+                .map_err(|e| format!("migration unlock failed: {e}"))?;
             migrated.map_err(|e| format!("migration failed: {e}"))?;
         }
 
@@ -91,7 +91,7 @@ impl Db {
         let builder = r2d2::Pool::builder().max_size(10);
         #[cfg(feature = "sqlite")]
         let builder = builder.connection_customizer(Box::new(SqlitePragmas));
-        let pool = builder.build(manager).map_err(|e| format!("cannot open database {database_url}: {e}"))?;
+        let pool = builder.build(manager).map_err(|e| format!("cannot open database pool: {e}"))?;
         Ok(Self {
             pool,
         })

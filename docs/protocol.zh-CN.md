@@ -24,18 +24,22 @@
 
 | 字段 | 值 |
 | --- | --- |
-| `kdf` | `0` = PBKDF2-HMAC-SHA256（v1 唯一支持的值；`1` 预留给 Argon2id） |
-| `kdfIterations` | 默认 `600000`，服务器允许范围 `100000`–`2000000` |
+| `kdf` | `0` = PBKDF2-HMAC-SHA256；`1` = Argon2id |
+| `kdfIterations` | PBKDF2 默认 `600000`、范围 `100000`–`2000000`；Argon2id passes 范围 `1`–`10`、推荐 `3` |
+| `kdfMemoryKib` | Argon2id 内存 KiB，范围 `65536`–`1048576`；PBKDF2 为 `null`/省略 |
+| `kdfParallelism` | Argon2id lanes，范围 `1`–`16`；PBKDF2 为 `null`/省略 |
 
 ```text
 salt       = UTF-8( lowercase( trim(email) ) )
-masterKey  = PBKDF2-HMAC-SHA256(password = UTF-8(masterPassword), salt, kdfIterations, 32 bytes)
-authHash   = Base64( PBKDF2-HMAC-SHA256(password = masterKey, salt = UTF-8(masterPassword), 1, 32 bytes) )
+masterKey  = PBKDF2-HMAC-SHA256(password = UTF-8(masterPassword), salt, kdfIterations, 32 bytes)  # kdf = 0
+masterKey  = Argon2id(password = UTF-8(masterPassword), salt, passes = kdfIterations, memory = kdfMemoryKib KiB, lanes = kdfParallelism, output = 32 bytes) # kdf = 1
+authHash   = Base64(PBKDF2-HMAC-SHA256(password = masterKey, salt = UTF-8(masterPassword), 1, 32 bytes))
 wrapKey    = HKDF-SHA256(ikm = masterKey, salt = 空, info = "monica-cloud/v1/wrap", 32 bytes)
 ```
 
 - 主密码不做 Unicode 规范化以外的处理；客户端统一使用 NFC 规范化后的字符串。
-- `authHash` 是唯一发送到服务器的口令材料，服务器再用 Argon2id 哈希后存储。
+- 两种 KDF 得到的 `masterKey` 都继续用同一 `authHash` 与 `wrapKey` 派生公式；`authHash` 是唯一发送到服务器的口令材料，服务器再用 Argon2id 哈希后存储。
+- Argon2id 推荐值为 3 passes、65536 KiB、4 lanes；客户端必须按账户保存的参数派生，而不是假定服务端默认值。
 - HKDF 的 salt 为空时，按 RFC 5869 等价于 32 个 0 字节。
 
 ### 1.2 userKey
@@ -174,7 +178,8 @@ CE 写入的条目会在 `monica` 里带上完整原生数据（如 `itemData`�
 | HTTP | error | 含义 |
 | --- | --- | --- |
 | 400 | `bad_request` | 参数错误 |
-| 401 | `unauthorized` | token 无效、过期或已被吊销 |
+| 401 | `unauthorized` | token 无效、过期或已被吊销；登录所需的 `two_factor_required` 另带 `twoFactorProviders` |
+| 403 | `email_not_verified` | 邮箱尚未验证，必须完成邮件验证才能登录 |
 | 403 | `forbidden` | 无权限或账户被禁用 |
 | 404 | `not_found` | 资源不存在 |
 | 409 | `conflict` | 乐观并发冲突，响应体额外带 `current` 字段 |
@@ -189,13 +194,19 @@ CE 写入的条目会在 `monica` 里带上完整原生数据（如 `itemData`�
 
 ```http
 GET  /api/v1/config                     # 公开：版本、是否开放注册、功能开关
-POST /api/v1/accounts/prelogin          # { email } → { kdf, kdfIterations }
-POST /api/v1/accounts/register          # { email, name, authHash, kdf, kdfIterations, protectedUserKey }
+POST /api/v1/accounts/prelogin          # { email } → { kdf, kdfIterations, kdfMemoryKib?, kdfParallelism? }
+POST /api/v1/accounts/register          # { email, name, authHash, kdf, kdfIterations, kdfMemoryKib?, kdfParallelism?, protectedUserKey }
+POST /api/v1/accounts/email             # { authHash, twoFactorToken?, newEmail, newAuthHash, newProtectedUserKey }
+POST /api/v1/accounts/email/verify      # 公开：{ token }；若配置 SMTP，验证注册邮件中的 token
+POST /api/v1/accounts/email/resend      # 公开：{ email }；对不存在账号也返回空结果
+POST /api/v1/accounts/two-factor/setup  # 已登录：生成待确认的 TOTP secret / otpauth URI
+POST /api/v1/accounts/two-factor/enable # { authHash, secret, code }；密码与代码均须有效
+POST /api/v1/accounts/two-factor/disable # { authHash, code }
 POST /api/v1/auth/token                 # 登录 / 刷新，见下
 POST /api/v1/auth/logout                # 吊销当前设备的 refresh token
 GET  /api/v1/accounts/profile
 PUT  /api/v1/accounts/profile           # { name }
-POST /api/v1/accounts/password          # { authHash, newAuthHash, newProtectedUserKey, kdfIterations? }
+POST /api/v1/accounts/password          # { authHash, newAuthHash, newProtectedUserKey, kdf, kdfIterations, kdfMemoryKib?, kdfParallelism? }
 POST /api/v1/accounts/delete            # { authHash }
 GET  /api/v1/accounts/revision-date     # { revisionDate }，客户端轮询它来决定是否需要同步
 ```
@@ -210,6 +221,7 @@ GET  /api/v1/accounts/revision-date     # { revisionDate }，客户端轮询它�
   "grantType": "password",
   "email": "me@example.com",
   "authHash": "…",
+  "twoFactorToken": "123456",         // 仅当账户已启用 TOTP 时必需
   "device": { "identifier": "稳定的设备 UUID", "name": "Pixel 9", "type": "android", "appVersion": "1.0.302" }
 }
 // 或
@@ -226,6 +238,8 @@ GET  /api/v1/accounts/revision-date     # { revisionDate }，客户端轮询它�
   "protectedUserKey": "1.…",
   "kdf": 0,
   "kdfIterations": 600000,
+  "kdfMemoryKib": null,
+  "kdfParallelism": null,
   "account": { "id": "…", "email": "…", "name": "…", "role": "owner" }
 }
 ```
@@ -357,9 +371,15 @@ GET    /api/v1/admin/events
 
 ---
 
-## 6. 预留（v1 不实现）
+## 6. 已实现与预留
 
-- 两步验证（TOTP / WebAuthn）
-- 组织、集合、成员与策略（需要用户公私钥对，用来包装 itemKey）
-- WebSocket 实时推送（v1 用 revision-date 轮询）
-- Argon2id KDF（需要浏览器端 WASM）
+本版本已实现：
+
+- RFC 6238 TOTP（30 秒、六位、±1 步时钟偏移）。新设备密码登录在启用后必须提供 `twoFactorToken`；启用需要主密码和注册代码，关闭需要主密码与当前代码。服务器将 TOTP secret 以服务端签名密钥派生的 AES-256-GCM 密钥封存；恢复签名密钥是恢复 TOTP 的必要条件。
+- 邮箱验证、验证邮件重发节流、新设备登录邮件、改邮箱（客户端以新邮箱重新派生密钥并重新包装 userKey）。这些能力要求服务器配置 SMTP；没有 SMTP 时 `/api/v1/config` 会说明邮件未启用，注册邮箱无需验证。
+- Argon2id KDF（WebUI 通过 WASM 执行），账号保留自己创建时的 KDF 参数；旧 PBKDF2 账号继续使用原参数，只有用户更改密码时才会切换。
+
+后续协议版本才考虑：
+
+- WebAuthn/passkeys、TOTP 恢复码；组织、集合、成员与共享策略（需要用户公私钥来包装 itemKey）。
+- WebSocket 实时推送（当前用 revision-date 轮询）。

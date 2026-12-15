@@ -1,0 +1,76 @@
+# Production stack for one host: Monica Cloud with PostgreSQL behind Caddy (automatic TLS).
+# Copy .env.example to .env, set the secrets and DOMAIN, then: docker compose up -d
+#
+# Attachments stay on the `data` volume of the single `server` instance. To run more than
+# one instance, add an S3-compatible object store and set S3_BUCKET / S3_ENDPOINT / ...
+# on the server instead of mounting the volume (see docs/deployment.md).
+
+services:
+  server:
+    init: true
+    image: ${MONICA_IMAGE:-ghcr.io/monica-pass/monica-cloud}:${MONICA_VERSION:-0.1.0}
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      DATABASE_URL: postgresql://monica:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/monica
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      # Caddy overwrites this header; the server is not reachable except through Caddy.
+      IP_HEADER: X-Real-IP
+      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED:-true}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-Monica Cloud <no-reply@localhost>}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
+      METRICS_ENABLED: ${METRICS_ENABLED:-false}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - monica-data:/data
+    networks: [internal]
+
+  postgres:
+    image: postgres:17.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: monica
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: monica
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U monica -d monica"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+    networks: [internal]
+
+volumes:
+  monica-data:
+  postgres-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  internal:

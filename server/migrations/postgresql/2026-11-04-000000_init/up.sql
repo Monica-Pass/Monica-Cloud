@@ -11,7 +11,7 @@ CREATE TABLE users (
     enabled         BOOLEAN NOT NULL DEFAULT TRUE,
     -- argon2id(authHash); the master password never reaches the server
     password_hash   TEXT    NOT NULL,
-    kdf_type        INTEGER NOT NULL DEFAULT FALSE,
+    kdf_type        INTEGER NOT NULL DEFAULT 0,
     kdf_iterations  INTEGER NOT NULL,
     -- userKey wrapped by the client-derived wrapKey
     akey            TEXT    NOT NULL,
@@ -93,7 +93,7 @@ CREATE TABLE sends (
     uploaded          BOOLEAN NOT NULL DEFAULT FALSE,
     password_hash     TEXT,
     max_access_count  INTEGER,
-    access_count      INTEGER NOT NULL DEFAULT FALSE,
+    access_count      INTEGER NOT NULL DEFAULT 0,
     disabled          BOOLEAN NOT NULL DEFAULT FALSE,
     hide_email        BOOLEAN NOT NULL DEFAULT FALSE,
     expiration_at     TIMESTAMP,
