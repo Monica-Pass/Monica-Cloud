@@ -30,10 +30,7 @@ pub fn routes() -> Router<AppState> {
         .route("/accounts/password", post(change_password))
         .route("/accounts/email", post(change_email))
         .route("/accounts/email/verify", post(verify_email))
-        .route(
-            "/accounts/email/resend",
-            post(resend_verification).layer(DefaultBodyLimit::max(1024)),
-        )
+        .route("/accounts/email/resend", post(resend_verification).layer(DefaultBodyLimit::max(1024)))
         .route("/accounts/two-factor/setup", post(setup_two_factor))
         .route("/accounts/two-factor/enable", post(enable_two_factor))
         .route("/accounts/two-factor/disable", post(disable_two_factor))
