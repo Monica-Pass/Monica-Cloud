@@ -89,10 +89,8 @@ impl Db {
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration lock failed: {e}"))?;
-            let migration_error = match run_migrations(&mut conn) {
-                Ok(()) => None,
-                Err(error) => Some(error),
-            };
+            #[allow(clippy::manual_ok_err)]
+            let migration_error = run_migrations(&mut conn).err();
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)

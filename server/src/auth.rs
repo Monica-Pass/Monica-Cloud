@@ -6,10 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use aes_gcm::{
-    Aes256Gcm, Nonce,
-    aead::{Aead, KeyInit},
-};
+use aes_gcm::{Aes256Gcm, aead::{Aead, KeyInit}};
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{header, request::Parts},
@@ -57,19 +54,26 @@ impl SigningKeys {
     }
 
     /// Encrypts `plaintext` with AES-256-GCM; the result is `base64(nonce).base64(ciphertext)`.
+    #[allow(deprecated)]
     pub fn seal(&self, plaintext: &[u8]) -> String {
         let nonce = crate::crypto::random_bytes::<12>();
-        let ciphertext =
-            self.sealing.encrypt(Nonce::from_slice(&nonce), plaintext).expect("AES-GCM encryption cannot fail");
+        let ciphertext = self
+            .sealing
+            .encrypt((&nonce).into(), plaintext)
+            .expect("AES-GCM encryption cannot fail");
         format!("{}.{}", BASE64.encode(&nonce), BASE64.encode(&ciphertext))
     }
 
     /// Reverses [`Self::seal`]; `None` when the value was tampered with or keyed differently.
+    #[allow(deprecated)]
     pub fn open(&self, sealed: &str) -> Option<Vec<u8>> {
         let (nonce, ciphertext) = sealed.split_once('.')?;
         let nonce = BASE64.decode(nonce.as_bytes()).ok()?;
         let ciphertext = BASE64.decode(ciphertext.as_bytes()).ok()?;
-        self.sealing.decrypt(Nonce::from_slice(&nonce), ciphertext.as_slice()).ok()
+        match self.sealing.decrypt((&nonce).into(), ciphertext.as_slice()) {
+            Ok(plaintext) => Some(plaintext),
+            Err(_) => None,
+        }
     }
 
     /// `JWT_SECRET` when configured, else `DATA_FOLDER/jwt.key`, which is created with a random
