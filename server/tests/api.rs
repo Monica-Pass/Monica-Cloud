@@ -298,8 +298,8 @@ async fn maintenance_helpers() {
     assert_eq!(tombstones.len(), 1);
 
     let lease = now() + chrono::Duration::seconds(60);
-    assert!(app.db.write({ move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
-    assert!(!app.db.write({ move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
+    assert!(app.db.write(move |conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
+    assert!(!app.db.write(move |conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
     assert!(
         !app.db
             .write(move |conn| JobLock::acquire(conn, "test", now() + chrono::Duration::seconds(120)))
@@ -317,7 +317,7 @@ async fn maintenance_helpers() {
         })
         .await
         .unwrap();
-    assert!(app.db.write({ move |conn| JobLock::acquire(conn, "test", lease) }).await.unwrap());
+    assert!(app.db.write(move |conn| JobLock::acquire(conn, "test", lease)).await.unwrap());
 
     let key = ratelimit::ip_key("login", "10.0.0.1");
     for _ in 0..2 {
