@@ -9,7 +9,7 @@ use data_encoding::BASE64;
 use monica_cloud::{
     db::models::{Item, JobLock, RateLimit, Tombstone},
     ratelimit,
-    util::now,
+    util::{fmt_date, now},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -215,6 +215,7 @@ async fn public_send_with_password_and_limit() {
     let app = Api::new(100);
     let access = app.register_and_login("user@example.com").await;
     let password_hash = BASE64.encode(&[9u8; 32]);
+    let deletion_date = fmt_date(&(now() + chrono::Duration::days(30)));
     let send = json!({
         "type": 0,
         "key": KEY,
@@ -223,7 +224,7 @@ async fn public_send_with_password_and_limit() {
         "text": KEY,
         "passwordHash": password_hash,
         "maxAccessCount": 1,
-        "deletionDate": "2999-01-01T00:00:00Z",
+        "deletionDate": deletion_date,
     });
     let (status, body) = app.post_json("/api/v1/sends", send).token(&access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -251,8 +252,8 @@ async fn admin_endpoints_require_the_admin_role() {
     let owner = app.register_and_login("owner@example.com").await;
     let member = app.register_and_login("member@example.com").await;
 
-    let (status, _) = app.get_json("/api/v1/admin/users", Some(&member)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = app.get_json("/api/v1/admin/users", Some(&member)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = app.get_json("/api/v1/admin/users", Some(&owner)).await;
     assert_eq!(status, StatusCode::OK);
     let rows = body["data"].as_array().unwrap();
@@ -277,11 +278,12 @@ async fn maintenance_helpers() {
         app.post_json("/api/v1/items", json!({ "type": 1, "key": KEY, "data": KEY })).token(&access).await;
     assert_eq!(status, StatusCode::OK);
     let id = body["id"].as_str().unwrap().to_string();
+    let cutoff_before_trash = now();
     let (status, _) = app.post_json(&format!("/api/v1/items/{id}/trash"), json!({})).token(&access).await;
     assert_eq!(status, StatusCode::OK);
 
     // Nothing is purged before the cutoff, everything after it.
-    let (purged, _) = app.db.write(|conn| Item::purge_trashed(conn, now())).await.unwrap();
+    let (purged, _) = app.db.write(move |conn| Item::purge_trashed(conn, cutoff_before_trash)).await.unwrap();
     assert_eq!(purged, 0);
     let (purged, blobs) =
         app.db.write(|conn| Item::purge_trashed(conn, now() + chrono::Duration::seconds(1))).await.unwrap();
@@ -398,20 +400,37 @@ async fn email_verification_before_sign_in() {
 async fn sign_in_notice_for_new_devices_only() {
     let app = Api::with_mailer(100);
     let mailbox = app.mailbox.clone().unwrap();
-    app.register_and_login("user@example.com").await;
-    let sent = mailbox.wait_for(1).await;
-    assert!(sent[0].subject.contains("New sign-in"), "{}", sent[0].subject);
-    assert!(sent[0].text.contains("Test device"));
-
-    // The same device identifier again is not a new device.
-    let (_, _) = app
+    let (status, body) = app
         .post_json(
-            "/api/v1/auth/token",
-            json!({ "grantType": "password", "email": "user@example.com", "authHash": PASSWORD_HASH, "device": device("device-user@example.com") }),
+            "/api/v1/accounts/register",
+            json!({ "email": "user@example.com", "name": "Test", "authHash": PASSWORD_HASH, "kdf": 0, "kdfIterations": 100_000, "protectedUserKey": KEY }),
         )
         .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let verification = mailbox.wait_for(1).await;
+    let token = verification[0]
+        .text
+        .split("enter this token:\n\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap();
+    let (status, body) = app.post_json("/api/v1/accounts/email/verify", json!({ "token": token })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.post_json("/api/v1/auth/token", login("user@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Verification precedes the new-device notice.
+    let sent = mailbox.wait_for(2).await;
+    assert!(sent[1].subject.contains("New sign-in"), "{}", sent[1].subject);
+    assert!(sent[1].text.contains("Device: Test device\n"));
+
+    // The same device identifier again is not a new device.
+    let (status, body) = app.post_json("/api/v1/auth/token", login("user@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert_eq!(mailbox.sent.lock().unwrap().len(), 1);
+    assert_eq!(mailbox.sent.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -504,7 +523,9 @@ async fn argon2id_kdf_round_trip() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // A password change can switch the key derivation.
-    let access = app.register_and_login("argon@example.com").await;
+    let (status, body) = app.post_json("/api/v1/auth/token", login("argon@example.com", PASSWORD_HASH)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let access = body["accessToken"].as_str().unwrap().to_string();
     let (status, body) = app
         .post_json(
             "/api/v1/accounts/password",
