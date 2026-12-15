@@ -73,7 +73,9 @@ async fn prelogin(State(state): State<AppState>, ApiJson(data): ApiJson<Prelogin
     let user = state.db.run(move |conn| User::find_by_email(conn, &email)).await?;
     // Unknown accounts get the defaults so prelogin cannot be used to enumerate users.
     let kdf = user.map(|user| user.kdf()).unwrap_or_else(|| Kdf::pbkdf2(CONFIG.kdf_iterations_default));
-    Ok(Json(kdf.to_json()))
+    let mut response = kdf.to_json();
+    response["kdfIterations"] = json!(kdf.iterations);
+    Ok(Json(response))
 }
 
 #[derive(Deserialize)]

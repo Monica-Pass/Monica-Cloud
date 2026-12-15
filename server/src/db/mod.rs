@@ -65,6 +65,12 @@ pub struct Db {
     pool: r2d2::Pool<ConnectionManager<Conn>>,
 }
 
+fn run_migrations(conn: &mut Conn) -> Result<(), String> {
+    conn.run_pending_migrations(MIGRATIONS)
+        .map(|_| ())
+        .map_err(|e| format!("migration failed: {e}"))
+}
+
 impl Db {
     pub fn connect(database_url: &str) -> Result<Self, String> {
         // Migrate on a dedicated connection before the pool opens connections concurrently.
@@ -85,13 +91,14 @@ impl Db {
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration lock failed: {e}"))?;
-            let migration_result =
-                { conn.run_pending_migrations(MIGRATIONS).map_err(|e| format!("migration failed: {e}")) };
+            let migration_error = run_migrations(&mut conn).err();
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration unlock failed: {e}"))?;
-            migration_result?;
+            if let Some(error) = migration_error {
+                return Err(error);
+            }
         }
 
         let manager = ConnectionManager::<Conn>::new(database_url);
