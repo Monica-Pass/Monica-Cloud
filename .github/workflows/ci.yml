@@ -44,7 +44,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U monica"
+          --health-cmd "pg_isready -U monica -d postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -147,7 +147,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U monica"
+          --health-cmd "pg_isready -U monica -d postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -205,7 +205,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U monica"
+          --health-cmd "pg_isready -U monica -d monica_docker"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

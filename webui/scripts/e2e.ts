@@ -90,7 +90,7 @@ await step("register owner and member", async () => {
 });
 
 await step("prelogin returns stored KDF and defaults for unknown users", async () => {
-  assert.equal((await owner.prelogin(ownerEmail)).kdfIterations, ITERATIONS);
+  assert.equal((await owner.prelogin(ownerEmail)).iterations, ITERATIONS);
   const unknown = await owner.prelogin(`nobody-${run}@example.com`);
   assert.equal(unknown.kdf, 0);
 });

@@ -66,9 +66,7 @@ pub struct Db {
 }
 
 fn run_migrations(conn: &mut Conn) -> Result<(), String> {
-    conn.run_pending_migrations(MIGRATIONS)
-        .map(|_| ())
-        .map_err(|e| format!("migration failed: {e}"))
+    conn.run_pending_migrations(MIGRATIONS).map(|_| ()).map_err(|e| format!("migration failed: {e}"))
 }
 
 impl Db {
@@ -91,7 +89,10 @@ impl Db {
             diesel::sql_query(format!("SELECT pg_advisory_lock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
                 .map_err(|e| format!("migration lock failed: {e}"))?;
-            let migration_error = run_migrations(&mut conn).err();
+            let migration_error = match run_migrations(&mut conn) {
+                Ok(()) => None,
+                Err(error) => Some(error),
+            };
             #[cfg(feature = "postgres")]
             diesel::sql_query(format!("SELECT pg_advisory_unlock({MIGRATION_LOCK_ID})"))
                 .execute(&mut conn)
