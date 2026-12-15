@@ -11,11 +11,15 @@ export type Route =
   | { name: "admin-users" }
   | { name: "admin-server" }
   | { name: "admin-activity" }
-  | { name: "receive"; accessId: string; key: string };
+  | { name: "receive"; accessId: string; key: string }
+  | { name: "verify-email"; token?: string };
 
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   switch (parts[0]) {
+    case "verify-email":
+      return { name: "verify-email", token: new URLSearchParams(query).get("token") ?? undefined };
     case "send":
       return parts.length >= 3 ? { name: "receive", accessId: parts[1], key: parts[2] } : { name: "send" };
     case "sends":

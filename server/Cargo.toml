@@ -7,10 +7,20 @@ license = "AGPL-3.0-only"
 description = "Self-hosted zero-knowledge sync and backup server for Monica Pass"
 publish = false
 
+# Argon2id is deliberately slow in debug builds (unoptimised Blake2b), which
+# makes tests and the end-to-end test crawl. Optimise just that dependency.
+[profile.dev.package.argon2]
+opt-level = 3
+
 [features]
 default = ["sqlite"]
-# Statically link SQLite, the same choice vaultwarden makes for its `sqlite` feature.
+# SQLite (statically linked, the same choice vaultwarden makes) for a single server instance, or
+# PostgreSQL for deployments whose instances share one database. The other backend is selected
+# with `--no-default-features --features postgres`.
 sqlite = ["diesel/sqlite", "diesel_migrations/sqlite", "dep:libsqlite3-sys"]
+# SQLite is also enabled for Diesel's `check_for_backend(Sqlite)` derives in the shared models;
+# the selected connection type and migrations remain PostgreSQL.
+postgres = ["diesel/postgres", "diesel/sqlite", "diesel_migrations/postgres", "diesel_migrations/sqlite", "dep:libsqlite3-sys"]
 
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }
@@ -24,9 +34,9 @@ bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-diesel = { version = "2.3", features = ["chrono", "r2d2"] }
-diesel_migrations = "2.3"
-libsqlite3-sys = { version = "0.35", features = ["bundled"], optional = true }
+diesel = { version = "2.4", features = ["chrono", "r2d2"] }
+diesel_migrations = "2.4"
+libsqlite3-sys = { version = "0.40", features = ["bundled"], optional = true }
 
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 uuid = { version = "1", features = ["v4"] }
@@ -37,11 +47,29 @@ data-encoding = "2"
 subtle = "2"
 jsonwebtoken = "9"
 
+# S3-compatible blob storage for multi-instance deployments.
+object_store = { version = "0.14", features = ["aws"] }
+# Transactional email over SMTP (verification, sign-in notices).
+lettre = { version = "0.11", default-features = false, features = [
+    "builder",
+    "smtp-transport",
+    "tokio1",
+    "tokio1-rustls-tls",
+    "webpki-roots",
+] }
+# Authenticator-app second factor (RFC 6238) and its secret sealed at rest with the signing key.
+hmac = "0.12"
+sha1 = "0.10"
+aes-gcm = "0.11"
+
 dotenvy = "0.15"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
-dashmap = "6"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 lto = "thin"

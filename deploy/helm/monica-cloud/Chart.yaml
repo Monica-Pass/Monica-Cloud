@@ -1,0 +1,16 @@
+apiVersion: v2
+name: monica-cloud
+description: Zero-knowledge sync server and web vault for Monica Pass
+type: application
+version: 0.1.0
+# The container image tag when `image.tag` is empty; the release workflow keeps it in sync.
+appVersion: "0.1.0"
+keywords:
+  - passwords
+  - sync
+  - zero-knowledge
+home: https://github.com/Monica-Pass/Monica-Cloud
+sources:
+  - https://github.com/Monica-Pass/Monica-Cloud
+maintainers:
+  - name: Monica Pass

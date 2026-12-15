@@ -3,8 +3,11 @@
  *
  * Everything here runs in the browser (or Node) with WebCrypto only. The server
  * never sees the master password, masterKey, wrapKey, userKey or item keys.
- * This file has no imports so Node can run it directly for end-to-end tests.
+ * Argon2id comes from hash-wasm (WebAssembly); the other functions have no
+ * dependencies, so Node runs this file directly for end-to-end tests.
  */
+
+import { argon2id } from "hash-wasm";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -13,6 +16,39 @@ const subtle = globalThis.crypto.subtle;
 type Bytes = Uint8Array<ArrayBuffer>;
 
 export const KDF_PBKDF2 = 0;
+/** Argon2id, a memory-hard alternative to PBKDF2 (protocol §1.1). */
+export const KDF_ARGON2ID = 1;
+
+/** Key derivation settings of an account; a client needs them before it can derive its keys. */
+export interface Kdf {
+  kdf: number;
+  /** PBKDF2 iterations, or Argon2id passes. */
+  iterations: number;
+  /** Argon2id memory in KiB; `null` for PBKDF2. */
+  memoryKib: number | null;
+  /** Argon2id parallelism; `null` for PBKDF2. */
+  parallelism: number | null;
+}
+
+export const PBKDF2_DEFAULT: Kdf = { kdf: KDF_PBKDF2, iterations: 600_000, memoryKib: null, parallelism: null };
+/** The server's recommended Argon2id settings (64 MiB, 3 passes, 4 lanes). */
+export const ARGON2ID_DEFAULT: Kdf = { kdf: KDF_ARGON2ID, iterations: 3, memoryKib: 65_536, parallelism: 4 };
+
+/** The protocol sends the settings flat (`kdfIterations`, `kdfMemoryKib`, ...). */
+export interface KdfJson {
+  kdf: number;
+  kdfIterations: number;
+  kdfMemoryKib?: number | null;
+  kdfParallelism?: number | null;
+}
+
+export function kdfFromJson(json: KdfJson): Kdf {
+  return { kdf: json.kdf, iterations: json.kdfIterations, memoryKib: json.kdfMemoryKib ?? null, parallelism: json.kdfParallelism ?? null };
+}
+
+export function kdfToJson(kdf: Kdf): KdfJson {
+  return { kdf: kdf.kdf, kdfIterations: kdf.iterations, kdfMemoryKib: kdf.memoryKib, kdfParallelism: kdf.parallelism };
+}
 export const ENC_VERSION = "1";
 export const BLOB_MAGIC = "MCB1";
 export const BLOB_CHUNK_SIZE = 64 * 1024;
@@ -89,9 +125,23 @@ export interface MasterKeys {
   wrapKey: CryptoKey;
 }
 
-export async function deriveMasterKeys(email: string, masterPassword: string, iterations: number): Promise<MasterKeys> {
+/** Argon2id with the settings the account was created with. */
+async function argon2idMasterKey(password: Bytes, salt: Bytes, kdf: Kdf): Promise<Bytes> {
+  return (await argon2id({
+    password,
+    salt,
+    iterations: kdf.iterations,
+    parallelism: kdf.parallelism ?? 1,
+    memorySize: kdf.memoryKib ?? 65_536,
+    hashLength: 32,
+    outputType: "binary"
+  })) as Bytes;
+}
+
+export async function deriveMasterKeys(email: string, masterPassword: string, kdf: Kdf = PBKDF2_DEFAULT): Promise<MasterKeys> {
   const password = utf8(masterPassword.normalize("NFC"));
-  const masterKey = await pbkdf2(password, utf8(normalizeEmail(email)), iterations);
+  const salt = utf8(normalizeEmail(email));
+  const masterKey = kdf.kdf === KDF_ARGON2ID ? await argon2idMasterKey(password, salt, kdf) : await pbkdf2(password, salt, kdf.iterations);
   const authHash = b64encode(await pbkdf2(masterKey, password, 1));
   const wrapKey = await importAesKey(await hkdf(masterKey, "monica-cloud/v1/wrap"));
   masterKey.fill(0);

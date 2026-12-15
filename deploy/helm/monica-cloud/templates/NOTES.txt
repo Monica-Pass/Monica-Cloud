@@ -1,0 +1,14 @@
+Monica Cloud {{ .Chart.AppVersion }} is installed as {{ include "monica-cloud.fullname" . }}.
+
+  1. Point a hostname at the Service (enable `ingress` or use `kubectl port-forward svc/{{ include "monica-cloud.fullname" . }} 8000:80`).
+  2. Open the web vault and create the first account: it becomes the server owner.
+  3. Set `env.DOMAIN` to the public address so links in verification emails work.
+
+{{- if .Values.database.embedded.enabled }}
+The embedded PostgreSQL StatefulSet has one replica and uses its own persistent volume. Back it up with `pg_dump`; see `docs/operations.zh-CN.md`.
+{{- end }}
+{{- if or (hasKey .Values.env "S3_BUCKET") (hasKey .Values.secrets "S3_BUCKET") }}
+Blob storage uses the configured S3-compatible bucket; multiple application replicas are supported.
+{{- else }}
+Blob storage uses the persistent local volume. Keep one server replica and back up both the database and the `data` PVC.
+{{- end }}

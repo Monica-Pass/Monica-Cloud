@@ -10,15 +10,20 @@ use serde_json::{Value, json};
 
 use super::AppState;
 use crate::{
-    CONFIG,
+    CONFIG, VERSION,
     auth::{self, Auth, ClientIp},
-    config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2, RuntimeSettings, VERSION},
+    config::{KDF_PBKDF2, RuntimeSettings},
     crypto,
-    db::models::{DEVICE_TYPES, Device, Event, ROLE_OWNER, User},
+    db::models::{DEVICE_TYPES, Device, Event, Kdf, ROLE_OWNER, User},
     err,
-    error::{ApiJson, JsonResult},
-    util::{is_enc_string, is_valid_email, normalize_email, now},
+    error::{ApiJson, Error, JsonResult},
+    mailer::{self, verification_required},
+    ratelimit, totp,
+    util::{fmt_date, is_enc_string, is_valid_email, normalize_email, now},
 };
+
+/// Verification tokens expire after this many hours.
+const VERIFICATION_HOURS: i64 = 24;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -44,7 +49,17 @@ async fn config(State(state): State<AppState>) -> JsonResult {
         "kdf": KDF_PBKDF2,
         "kdfIterations": CONFIG.kdf_iterations_default,
         "attachmentMaxBytes": CONFIG.attachment_max_bytes(),
-        "features": ["items", "folders", "attachments", "sends", "incremental-sync"],
+        "emailVerificationRequired": verification_required(state.mailer.clone()),
+        "emailEnabled": state.mailer.is_some(),
+        "features": [
+            "items",
+            "folders",
+            "attachments",
+            "sends",
+            "incremental-sync",
+            "two-factor-totp",
+            "argon2id-kdf",
+        ],
     })))
 }
 
@@ -57,11 +72,10 @@ async fn prelogin(State(state): State<AppState>, ApiJson(data): ApiJson<Prelogin
     let email = normalize_email(&data.email);
     let user = state.db.run(move |conn| User::find_by_email(conn, &email)).await?;
     // Unknown accounts get the defaults so prelogin cannot be used to enumerate users.
-    let (kdf, iterations) = match user {
-        Some(user) => (user.kdf_type, user.kdf_iterations),
-        None => (KDF_PBKDF2, CONFIG.kdf_iterations_default),
-    };
-    Ok(Json(json!({ "kdf": kdf, "kdfIterations": iterations })))
+    let kdf = user.map(|user| user.kdf()).unwrap_or_else(|| Kdf::pbkdf2(CONFIG.kdf_iterations_default));
+    let mut response = kdf.to_json();
+    response["kdfIterations"] = json!(kdf.iterations);
+    Ok(Json(response))
 }
 
 #[derive(Deserialize)]
@@ -72,17 +86,20 @@ struct RegisterData {
     auth_hash: String,
     kdf: i32,
     kdf_iterations: i32,
+    kdf_memory_kib: Option<i32>,
+    kdf_parallelism: Option<i32>,
     protected_user_key: String,
 }
 
-pub fn validate_kdf(kdf: i32, iterations: i32) -> crate::error::ApiResult<()> {
-    if kdf != KDF_PBKDF2 {
-        err!(BadRequest, "unsupported kdf; protocol v1 only supports PBKDF2-SHA256 (0)");
+impl RegisterData {
+    fn kdf(&self) -> Kdf {
+        Kdf {
+            kdf_type: self.kdf,
+            iterations: self.kdf_iterations,
+            memory_kib: self.kdf_memory_kib,
+            parallelism: self.kdf_parallelism,
+        }
     }
-    if !(KDF_ITERATIONS_MIN..=KDF_ITERATIONS_MAX).contains(&iterations) {
-        err!(BadRequest, format!("kdfIterations must be between {KDF_ITERATIONS_MIN} and {KDF_ITERATIONS_MAX}"));
-    }
-    Ok(())
 }
 
 async fn register(
@@ -90,7 +107,13 @@ async fn register(
     ClientIp(ip): ClientIp,
     ApiJson(data): ApiJson<RegisterData>,
 ) -> JsonResult {
-    state.login_limiter.check(&ip)?;
+    let registration_key = ratelimit::ip_key("register", &ip);
+    let limits = state.limits;
+    state.db.write(move |conn| limits.check(conn, &registration_key)).await?;
+
+    // Read the whole request before any field is moved out of it below.
+    let kdf = data.kdf();
+    kdf.validate()?;
 
     let email = normalize_email(&data.email);
     if !is_valid_email(&email) {
@@ -103,15 +126,23 @@ async fn register(
     if !crypto::is_valid_auth_hash(&data.auth_hash) {
         err!(BadRequest, "authHash must be base64 of 32 bytes");
     }
-    validate_kdf(data.kdf, data.kdf_iterations)?;
     if !is_enc_string(&data.protected_user_key, 512) {
         err!(BadRequest, "protectedUserKey is not a v1 EncString");
     }
 
-    // Hash outside the write transaction; argon2 is deliberately slow.
-    let auth_hash = data.auth_hash;
+    // Servers that can send mail hold the account back until the address is confirmed.
+    let verification_token = verification_required(state.mailer.clone()).then(crypto::random_token::<32>);
+    let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
+    let email_verified = verification_hash.is_none();
     let user = tokio::task::spawn_blocking(move || {
-        User::new(email, name, &auth_hash, data.kdf, data.kdf_iterations, data.protected_user_key)
+        let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, email_verified);
+        user.email_verification_hash = verification_hash;
+        user.email_verification_sent_at = if email_verified {
+            None
+        } else {
+            Some(now())
+        };
+        user
     })
     .await?;
 
@@ -143,7 +174,16 @@ async fn register(
         })
         .await?;
 
-    Ok(Json(json!({ "id": user.uuid, "email": user.email, "role": user.role })))
+    let email_verification_required = !user.email_verified;
+    if let Some(token) = verification_token {
+        state.send_email(mailer::verification(&user.email, &token, VERIFICATION_HOURS));
+    }
+    Ok(Json(json!({
+        "id": user.uuid,
+        "email": user.email,
+        "role": user.role,
+        "emailVerificationRequired": email_verification_required,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -152,6 +192,8 @@ struct TokenData {
     grant_type: String,
     email: Option<String>,
     auth_hash: Option<String>,
+    /// Authenticator-app code; required when the account has a second factor.
+    two_factor_token: Option<String>,
     refresh_token: Option<String>,
     device: Option<DeviceData>,
 }
@@ -166,15 +208,17 @@ struct DeviceData {
     app_version: Option<String>,
 }
 
-fn token_response(user: &User, device: &Device, refresh_token: String) -> Json<Value> {
+fn token_response(keys: &auth::SigningKeys, user: &User, device: &Device, refresh_token: String) -> Json<Value> {
     Json(json!({
-        "accessToken": auth::issue_access_token(user, device),
+        "accessToken": auth::issue_access_token(keys, user, device),
         "expiresIn": CONFIG.access_token_ttl_secs,
         "tokenType": "Bearer",
         "refreshToken": refresh_token,
         "protectedUserKey": user.akey,
         "kdf": user.kdf_type,
         "kdfIterations": user.kdf_iterations,
+        "kdfMemoryKib": user.kdf_memory,
+        "kdfParallelism": user.kdf_parallelism,
         "account": user.account_json(),
         "deviceId": device.uuid,
     }))
@@ -189,11 +233,21 @@ async fn token(State(state): State<AppState>, ClientIp(ip): ClientIp, ApiJson(da
 }
 
 async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonResult {
-    state.login_limiter.check(&ip)?;
-
     let (Some(email), Some(auth_hash), Some(device)) = (data.email, data.auth_hash, data.device) else {
         err!(BadRequest, "email, authHash and device are required");
     };
+    let email = normalize_email(&email);
+    // Per IP and per account, so a password cannot be guessed from many addresses at once.
+    let ip_key = ratelimit::ip_key("login", &ip);
+    let account_key = ratelimit::account_key(&email);
+    let limits = state.limits;
+    state
+        .db
+        .write(move |conn| {
+            limits.check(conn, &ip_key)?;
+            limits.check(conn, &account_key)
+        })
+        .await?;
     let identifier = device.identifier.trim().to_string();
     let device_name = device.name.trim().chars().take(128).collect::<String>();
     let dtype = device.dtype.trim().to_lowercase();
@@ -205,58 +259,95 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
     }
     let app_version = device.app_version.unwrap_or_default().chars().take(64).collect::<String>();
 
-    let email = normalize_email(&email);
-    let verified = state
+    // Password hashing runs on the blocking pool, outside the short write transaction.
+    let user = state
         .db
         .run(move |conn| {
             let user = User::find_by_email(conn, &email)?;
-            Ok(match user {
-                Some(user) if user.check_auth_hash(&auth_hash) => Some(user),
-                Some(_) => None,
+            match user {
+                Some(user) if user.check_auth_hash(&auth_hash) => Ok(user),
+                Some(_) => err!(Unauthorized, "invalid email or master password"),
                 None => {
                     crypto::dummy_verify();
-                    None
+                    err!(Unauthorized, "invalid email or master password")
                 }
-            })
+            }
         })
         .await?;
-    let Some(user) = verified else {
-        err!(Unauthorized, "invalid email or master password");
-    };
     if !user.enabled {
         err!(Forbidden, "account is disabled");
     }
+    if !user.email_verified {
+        return Err(Error::EmailNotVerified);
+    }
+    if user.two_factor_enabled() {
+        let Some(code) = data.two_factor_token.as_deref() else {
+            return Err(Error::TwoFactorRequired);
+        };
+        let Some(secret) = user.totp_secret.as_deref().and_then(|sealed| state.signing.open(sealed)) else {
+            return Err(Error::Internal("the second factor of this account cannot be read".into()));
+        };
+        if !totp::verify(&secret, code, unix_now()) {
+            err!(Unauthorized, "invalid two-factor token");
+        }
+    }
 
-    let (user, device, refresh_token) = state
+    let (user, device, refresh_token, new_device) = state
         .db
-        .write(move |conn| {
-            let mut device = match Device::find_by_identifier(conn, &user.uuid, &identifier)? {
-                Some(existing) => existing,
-                None => Device::new(user.uuid.clone(), identifier),
-            };
-            device.name = if device_name.is_empty() {
-                dtype.clone()
-            } else {
-                device_name
-            };
-            device.dtype = dtype;
-            device.app_version = app_version;
-            device.last_seen_at = now();
-            device.last_ip = ip.clone();
-            let refresh_token = device.rotate_refresh_token();
-            device.upsert(conn)?;
+        .write({
+            let ip = ip.clone();
+            let authenticated_user = user;
+            move |conn| {
+                // Re-read under the writer lock; password, email, account status or TOTP may have
+                // changed after the hash/code was verified outside this short transaction.
+                let Some(user) = User::find(conn, &authenticated_user.uuid)? else {
+                    err!(Unauthorized, "account no longer exists");
+                };
+                if !user.enabled {
+                    err!(Forbidden, "account is disabled");
+                }
+                if !user.email_verified {
+                    return Err(Error::EmailNotVerified);
+                }
+                if user.security_stamp != authenticated_user.security_stamp
+                    || user.totp_secret != authenticated_user.totp_secret
+                {
+                    err!(Unauthorized, "account changed during login; please try again");
+                }
+                let existing = Device::find_by_identifier(conn, &user.uuid, &identifier)?;
+                let new_device = existing.is_none();
+                let mut device = existing.unwrap_or_else(|| Device::new(user.uuid.clone(), identifier));
+                device.name = if device_name.is_empty() {
+                    dtype.clone()
+                } else {
+                    device_name
+                };
+                device.dtype = dtype;
+                device.app_version = app_version;
+                device.last_seen_at = now();
+                device.last_ip = ip.clone();
+                let refresh_token = device.rotate_refresh_token();
+                device.upsert(conn)?;
 
-            let mut user = user;
-            user.last_login_at = Some(now());
-            user.save(conn)?;
-            Event::new(Some(&user.uuid), &user.email, "auth.login", &device.uuid, &ip)
-                .device(&device.name)
-                .insert(conn)?;
-            Ok((user, device, refresh_token))
+                let mut user = user;
+                user.last_login_at = Some(now());
+                user.save(conn)?;
+                Event::new(Some(&user.uuid), &user.email, "auth.login", &device.uuid, &ip)
+                    .device(&device.name)
+                    .insert(conn)?;
+                Ok((user, device, refresh_token, new_device))
+            }
         })
         .await?;
 
-    Ok(token_response(&user, &device, refresh_token))
+    if new_device {
+        state.send_email(mailer::new_sign_in(&user.email, &device.name, &ip, &fmt_date(&now())));
+    }
+    Ok(token_response(&state.signing, &user, &device, refresh_token))
+}
+
+fn unix_now() -> u64 {
+    chrono::Utc::now().timestamp().max(0) as u64
 }
 
 async fn refresh_grant(state: AppState, ip: String, data: TokenData) -> JsonResult {
@@ -288,7 +379,7 @@ async fn refresh_grant(state: AppState, ip: String, data: TokenData) -> JsonResu
         })
         .await?;
 
-    Ok(token_response(&user, &device, refresh_token))
+    Ok(token_response(&state.signing, &user, &device, refresh_token))
 }
 
 async fn logout(State(state): State<AppState>, auth: Auth) -> JsonResult {

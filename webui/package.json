@@ -9,19 +9,23 @@
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview --host 127.0.0.1",
     "e2e": "node scripts/e2e.ts",
+    "test:transfer": "node scripts/transfer.ts",
     "vectors": "node scripts/vectors.ts"
   },
   "dependencies": {
     "@fontsource-variable/roboto": "^5.3.0",
     "@m3e/web": "^2.5.8",
     "@vitejs/plugin-vue": "^6.0.7",
+    "hash-wasm": "^4.13.0",
     "lit": "^3.3.3",
     "material-symbols": "^0.48.3",
+    "qrcode": "^1.5.4",
     "tslib": "^2.8.1",
     "vite": "^8.0.16",
     "vue": "^3.5.35"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "typescript": "^5.6.3",
     "vue-tsc": "^3.3.14"
   }

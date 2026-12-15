@@ -1,26 +1,13 @@
-//! Monica Cloud — self-hosted, zero-knowledge sync server for Monica Pass.
-//!
-//! Layout follows vaultwarden: `config` (env), `db` (diesel models and
-//! migrations), `auth` (tokens and guards), `api` (identity, core, admin, web).
+//! Monica Cloud server binary: configuration, storage, background jobs and the
+//! HTTP listener. Everything else lives in the library crate.
 
-mod api;
-mod auth;
-mod config;
-mod crypto;
-mod db;
-mod error;
-mod jobs;
-mod ratelimit;
-mod storage;
-mod util;
-
-use std::{net::SocketAddr, process::exit, sync::Arc, time::Instant};
+use std::{net::SocketAddr, process::exit};
 
 use tracing_subscriber::EnvFilter;
 
-pub use config::CONFIG;
-
-use crate::{api::AppState, db::Db, ratelimit::RateLimiter, storage::Storage};
+use monica_cloud::{
+    AppState, CONFIG, VERSION, api, auth, db, jobs, mailer::SmtpMailer, ratelimit::Limits, storage::Storage,
+};
 
 #[tokio::main]
 async fn main() {
@@ -36,7 +23,7 @@ async fn main() {
         )
         .init();
 
-    tracing::info!("Monica Cloud {} starting", config::VERSION);
+    tracing::info!("Monica Cloud {VERSION} starting");
     if env_loaded {
         tracing::info!("loaded environment from {env_file}");
     }
@@ -44,22 +31,28 @@ async fn main() {
     if let Err(e) = std::fs::create_dir_all(&CONFIG.data_folder) {
         fail(format!("cannot create data folder {}: {e}", CONFIG.data_folder.display()));
     }
-    if let Err(e) = auth::init_keys() {
-        fail(format!("cannot initialise token signing key: {e}"));
-    }
-    let db = Db::connect(&CONFIG.database_url).unwrap_or_else(|e| fail(e));
+    let signing = match auth::SigningKeys::load() {
+        Ok(keys) => keys,
+        Err(e) => fail(format!("cannot load the token signing key: {e}")),
+    };
+    let db = db::Db::connect(&CONFIG.database_url).unwrap_or_else(|e| fail(e));
     if let Err(e) = db.run(db::models::ServerSettings::load).await {
         fail(format!("cannot load settings: {e}"));
     }
     let storage = Storage::new(CONFIG.blobs_folder(), CONFIG.tmp_folder())
         .unwrap_or_else(|e| fail(format!("cannot prepare blob storage: {e}")));
-
-    let state = AppState {
-        db,
-        storage,
-        login_limiter: Arc::new(RateLimiter::new(CONFIG.login_ratelimit_per_minute)),
-        started_at: Instant::now(),
+    let mailer = match &CONFIG.smtp {
+        Some(config) => match SmtpMailer::new(config) {
+            Ok(mailer) => {
+                tracing::info!("sending email through {}:{}", config.host, config.port);
+                Some(std::sync::Arc::new(mailer) as std::sync::Arc<dyn monica_cloud::mailer::Mailer>)
+            }
+            Err(e) => fail(format!("cannot configure SMTP: {e}")),
+        },
+        None => None,
     };
+
+    let state = AppState::new(db, storage, std::sync::Arc::new(signing), Limits::from_config(), mailer);
     jobs::spawn(state.clone());
 
     let addr = format!("{}:{}", CONFIG.address, CONFIG.port);

@@ -79,7 +79,7 @@ function generate() {
 }
 
 async function verify(v: ReturnType<typeof generate>) {
-  const keys = await mc.deriveMasterKeys(v.kdf.email, v.kdf.password, v.kdf.iterations);
+  const keys = await mc.deriveMasterKeys(v.kdf.email, v.kdf.password, { ...mc.PBKDF2_DEFAULT, iterations: v.kdf.iterations });
   assert.equal(keys.authHash, v.kdf.authHash, "authHash");
   const userKey = await mc.unwrapUserKey(keys.wrapKey, v.userKey.protectedUserKey);
   assert.equal(hex(userKey.raw), v.userKey.raw, "userKey");

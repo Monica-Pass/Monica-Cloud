@@ -1,0 +1,316 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  server:
+    name: server (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # SQLite keeps blobs on disk; the PostgreSQL leg stores them in S3, like a multi-instance deployment.
+          - backend: sqlite
+            cargo_features: sqlite
+            test_database_url: ""
+            test_bucket: ""
+          - backend: postgres
+            cargo_features: postgres
+            test_database_url: postgres://monica:monica@127.0.0.1:5432/postgres
+            test_bucket: monica-cloud
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 10s
+      s3:
+        image: adobe/s3mock:5.2.3
+        env:
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: monica-cloud
+        ports:
+          - 9090:9090
+    env:
+      MONICA_TEST_DATABASE_URL: ${{ matrix.test_database_url }}
+      MONICA_TEST_S3_BUCKET: ${{ matrix.test_bucket }}
+      MONICA_TEST_S3_ENDPOINT: http://127.0.0.1:9090
+      MONICA_TEST_S3_ACCESS_KEY_ID: foo
+      MONICA_TEST_S3_SECRET_ACCESS_KEY: bar
+      METRICS_ENABLED: "true"
+      SMTP_HOST: smtp.invalid
+      REQUIRE_EMAIL_VERIFICATION: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: server
+      - name: Wait for the S3 mock
+        if: matrix.test_bucket != ''
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9090/favicon.ico > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "S3 mock did not become ready" && exit 1
+      - name: Formatting
+        working-directory: server
+        run: |
+          if ! cargo fmt --all -- --check; then
+            cargo fmt --all
+            git diff --no-color -- src tests > "$RUNNER_TEMP/fmt.patch"
+            echo "formatting differences written to the fmt.patch artifact"
+            exit 1
+          fi
+      - name: Upload formatting patch
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: fmt-patch-${{ matrix.backend }}
+          path: ${{ runner.temp }}/fmt.patch
+          retention-days: 7
+      - name: Clippy
+        working-directory: server
+        run: cargo clippy --all-targets --locked --no-default-features --features ${{ matrix.cargo_features }} -- -D warnings
+      - name: Tests
+        working-directory: server
+        run: cargo test --locked --no-default-features --features ${{ matrix.cargo_features }}
+
+  webui:
+    name: webui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - working-directory: webui
+        run: npm ci
+      - name: Typecheck
+        working-directory: webui
+        run: npm run typecheck
+      - name: Build
+        working-directory: webui
+        run: npm run build
+      - name: Vault transfer tests
+        working-directory: webui
+        run: npm run test:transfer
+
+  e2e:
+    name: e2e (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: sqlite
+            cargo_features: sqlite
+            database_url: ""
+          - backend: postgres
+            cargo_features: postgres
+            database_url: postgres://monica:monica@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: ${{ matrix.database_url }}
+      LOGIN_RATELIMIT_PER_MINUTE: "200"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: server
+      - name: Build server
+        working-directory: server
+        run: cargo build --locked --no-default-features --features ${{ matrix.cargo_features }}
+      - name: Start server
+        working-directory: server
+        env:
+          DATA_FOLDER: ${{ runner.temp }}/monica-data
+        run: |
+          ./target/debug/monica-cloud > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/alive
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
+      - name: Protocol end-to-end test
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8000
+        run: node scripts/e2e.ts
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log"
+
+  docker:
+    name: docker image
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: monica
+          POSTGRES_PASSWORD: monica
+          POSTGRES_DB: monica_docker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U monica -d monica_docker"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: monica-cloud:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start container
+        run: |
+          docker run -d --name monica-cloud -p 8080:8000 -e LOGIN_RATELIMIT_PER_MINUTE=200 monica-cloud:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/alive
+      - name: Container runs as a non-root user
+        run: |
+          user=$(docker inspect -f '{{.Config.User}}' monica-cloud)
+          echo "image user: $user"
+          test -n "$user" && test "$user" != "root"
+      - name: WebUI is served
+        run: curl -fsS http://127.0.0.1:8080/ | grep -qi 'monica'
+      - name: Image contains both database binaries
+        run: |
+          docker run --rm --entrypoint /bin/sh monica-cloud:ci -c 'test -x /app/monica-cloud-sqlite && test -x /app/monica-cloud-postgres'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
+      - name: Protocol end-to-end test against the container
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8080
+        run: node scripts/e2e.ts
+      - name: Container log
+        if: always()
+        run: docker logs monica-cloud
+      - name: Start container (PostgreSQL build)
+        run: |
+          docker run -d --name monica-cloud-postgres --network host \
+            -e PORT=8081 -e LOGIN_RATELIMIT_PER_MINUTE=200 \
+            -e DATABASE_URL=postgres://monica:monica@127.0.0.1:5432/monica_docker \
+            monica-cloud:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8081/alive > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8081/alive
+          curl -fsS http://127.0.0.1:8081/api/v1/config | grep -q '"version"'
+      - name: Protocol end-to-end test against the PostgreSQL build
+        working-directory: webui
+        env:
+          MONICA_URL: http://127.0.0.1:8081
+        run: node scripts/e2e.ts
+      - name: PostgreSQL container log
+        if: always()
+        run: docker logs monica-cloud-postgres
+
+  deploy:
+    name: deployment manifests
+    needs: [server, webui, e2e, docker]
+    runs-on: ubuntu-latest
+    env:
+      DOMAIN: cloud.example.com
+      POSTGRES_PASSWORD: ci-only-password
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Helm chart
+        run: |
+          helm lint deploy/helm/monica-cloud
+          helm template test deploy/helm/monica-cloud > /dev/null
+          helm template test deploy/helm/monica-cloud --set replicaCount=1,storage.persistence.enabled=true > /dev/null
+          helm template test deploy/helm/monica-cloud --set database.embedded.enabled=false,secrets.DATABASE_URL=postgresql://u:p@db:5432/d > /dev/null
+      - name: Compose stack
+        run: docker compose -f deploy/compose/docker-compose.yml config --quiet
+
+  audit:
+    name: dependency audit
+    needs: [server, webui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@cargo-audit
+      - name: cargo audit
+        working-directory: server
+        run: cargo audit
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: npm audit
+        working-directory: webui
+        run: npm audit --audit-level=high

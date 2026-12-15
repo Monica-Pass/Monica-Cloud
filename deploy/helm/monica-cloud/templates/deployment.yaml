@@ -1,0 +1,166 @@
+{{- if and (gt (int .Values.replicaCount) 1) (not (or (hasKey .Values.env "S3_BUCKET") (hasKey .Values.secrets "S3_BUCKET"))) -}}
+{{- fail "replicaCount > 1 requires S3_BUCKET; local blob files are not shared between pods" -}}
+{{- end -}}
+{{- if and (not (hasKey .Values.env "S3_BUCKET")) (not (hasKey .Values.secrets "S3_BUCKET")) (not .Values.storage.persistence.enabled) -}}
+{{- fail "local blob storage requires storage.persistence.enabled=true" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "monica-cloud.fullname" . }}
+  labels:
+    {{- include "monica-cloud.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "monica-cloud.selectorLabels" . | nindent 6 }}
+  strategy:
+    {{- if or (hasKey .Values.env "S3_BUCKET") (hasKey .Values.secrets "S3_BUCKET") }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    {{- else }}
+    # The local PVC cannot be safely attached to two pods during a rolling update.
+    type: Recreate
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "monica-cloud.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "monica-cloud.serviceAccountName" . }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: monica-cloud
+          image: {{ include "monica-cloud.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: DATA_FOLDER
+              value: /data
+            {{- if .Values.database.embedded.enabled }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" $ }}
+                  key: POSTGRES_PASSWORD
+            # Kubernetes expands $(POSTGRES_PASSWORD) from the variable defined just above.
+            - name: DATABASE_URL
+              value: postgresql://{{ .Values.database.embedded.username }}:$(POSTGRES_PASSWORD)@{{ include "monica-cloud.fullname" . }}-postgres:5432/{{ .Values.database.embedded.database }}
+            {{- else if hasKey .Values.secrets "DATABASE_URL" }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" . }}
+                  key: DATABASE_URL
+            {{- end }}
+            {{- if not (hasKey .Values.secrets "JWT_SECRET") }}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" $ }}
+                  key: JWT_SECRET
+            {{- end }}
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if and (hasKey .Values.secrets "SMTP_PASSWORD") (not (hasKey .Values.env "SMTP_HOST")) }}
+            - name: SMTP_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" $ }}
+                  key: SMTP_HOST
+            {{- end }}
+            {{- if and (hasKey .Values.secrets "SMTP_FROM") (not (hasKey .Values.env "SMTP_FROM")) }}
+            - name: SMTP_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" $ }}
+                  key: SMTP_FROM
+            {{- end }}
+            {{- range $key, $value := .Values.secrets }}
+            {{- if and (ne $key "DATABASE_URL") (or (not $.Values.database.embedded.enabled) (ne $key "POSTGRES_PASSWORD")) }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "monica-cloud.fullname" $ }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /alive
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        {{- if and .Values.storage.persistence.enabled (not (or (hasKey .Values.env "S3_BUCKET") (hasKey .Values.secrets "S3_BUCKET"))) }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "monica-cloud.fullname" . }}-data
+        {{- else }}
+        # Scratch space for the local blob store's partial uploads; with S3_BUCKET it stays empty.
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+{{- if and .Values.podDisruptionBudget.enabled (gt (int .Values.replicaCount) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "monica-cloud.fullname" . }}
+  labels:
+    {{- include "monica-cloud.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "monica-cloud.selectorLabels" . | nindent 6 }}
+{{- end }}

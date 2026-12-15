@@ -17,6 +17,12 @@ diesel::table! {
         created_at -> Timestamp,
         updated_at -> Timestamp,
         last_login_at -> Nullable<Timestamp>,
+        email_verified -> Bool,
+        email_verification_hash -> Nullable<Text>,
+        email_verification_sent_at -> Nullable<Timestamp>,
+        totp_secret -> Nullable<Text>,
+        kdf_memory -> Nullable<Integer>,
+        kdf_parallelism -> Nullable<Integer>,
     }
 }
 
@@ -132,6 +138,21 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    rate_limits (key) {
+        key -> Text,
+        window_start -> Timestamp,
+        hits -> Integer,
+    }
+}
+
+diesel::table! {
+    job_locks (name) {
+        name -> Text,
+        locked_until -> Timestamp,
+    }
+}
+
 diesel::joinable!(devices -> users (user_uuid));
 diesel::joinable!(folders -> users (user_uuid));
 diesel::joinable!(items -> users (user_uuid));
@@ -149,4 +170,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     tombstones,
     events,
     server_settings,
+    rate_limits,
+    job_locks,
 );

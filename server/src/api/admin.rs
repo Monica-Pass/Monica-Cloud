@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use super::{AppState, core::EventQuery};
 use crate::{
-    CONFIG,
+    CONFIG, VERSION,
     auth::AdminAuth,
-    config::{RuntimeSettings, VERSION},
+    config::RuntimeSettings,
     db::{
         Conn,
         models::{Attachment, Device, Event, Item, ROLE_ADMIN, ROLE_OWNER, ROLE_USER, Send, ServerSettings, User},
@@ -179,15 +179,21 @@ async fn diagnostics(State(state): State<AppState>, _admin: AdminAuth) -> JsonRe
             Ok((User::count(conn)?, Item::count_all(conn)?, Send::count_all(conn)?, Attachment::count_all(conn)?))
         })
         .await?;
-    let db_path = std::path::PathBuf::from(&CONFIG.database_url);
-    let db_bytes = file_size(&db_path) + file_size(&db_path.with_extension("sqlite3-wal"));
+    let (db_path, db_bytes) = if crate::db::BACKEND == "sqlite" {
+        let path = std::path::PathBuf::from(&CONFIG.database_url);
+        let bytes = file_size(&path) + file_size(&path.with_extension("sqlite3-wal"));
+        (CONFIG.database_url.clone(), bytes)
+    } else {
+        // DATABASE_URL contains a password; diagnostics is visible to account admins.
+        ("PostgreSQL (connection string redacted)".to_string(), 0)
+    };
     let web_vault_index = CONFIG.web_vault_folder.join("index.html");
 
     Ok(Json(json!({
         "version": VERSION,
         "uptimeSeconds": state.started_at.elapsed().as_secs(),
         "serverTime": fmt_date(&crate::util::now()),
-        "database": { "backend": "sqlite", "path": CONFIG.database_url, "sizeBytes": db_bytes },
+        "database": { "backend": crate::db::BACKEND, "path": db_path, "sizeBytes": db_bytes },
         "storage": {
             "dataFolder": CONFIG.data_folder.to_string_lossy(),
             "attachments": attachments,
@@ -226,6 +232,18 @@ async fn put_settings(
     }
     if settings.default_quota_bytes.is_some_and(|q| q < 0) {
         err!(BadRequest, "defaultQuotaBytes cannot be negative");
+    }
+    if settings.default_quota_bytes.is_some_and(|q| q > 1_i64 << 50) {
+        err!(BadRequest, "defaultQuotaBytes is too large");
+    }
+    if settings.require_email_verification && CONFIG.smtp.is_none() {
+        err!(BadRequest, "requireEmailVerification needs SMTP_HOST");
+    }
+    if settings.event_retention_days > 3650 {
+        err!(BadRequest, "eventRetentionDays cannot exceed 3650");
+    }
+    if !CONFIG.smtp.is_some() && settings.require_email_verification {
+        err!(BadRequest, "requireEmailVerification needs SMTP_HOST");
     }
     let stored = settings.clone();
     state

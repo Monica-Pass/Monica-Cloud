@@ -163,6 +163,12 @@ impl Send {
         Ok(ids.into_iter().flatten().collect())
     }
 
+    /// Blob ids of every Send file.
+    pub fn all_blob_ids(conn: &mut Conn) -> ApiResult<Vec<String>> {
+        let ids: Vec<Option<String>> = sends::table.select(sends::blob_id).load(conn)?;
+        Ok(ids.into_iter().flatten().collect())
+    }
+
     /// Sends past their deletion date.
     pub fn find_expired(conn: &mut Conn) -> ApiResult<Vec<Self>> {
         Ok(sends::table.filter(sends::deletion_at.le(now())).select(Send::as_select()).load(conn)?)

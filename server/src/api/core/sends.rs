@@ -25,6 +25,7 @@ use crate::{
     },
     err,
     error::{ApiJson, ApiResult, Error, JsonResult},
+    ratelimit,
     util::{is_enc_string, now, parse_date},
 };
 
@@ -296,7 +297,9 @@ async fn access_send(
     Path(access_id): Path<String>,
     body: bytes::Bytes,
 ) -> JsonResult {
-    state.login_limiter.check(&format!("send:{ip}"))?;
+    let access_key = ratelimit::ip_key("send", &ip);
+    let limits = state.limits;
+    state.db.write(move |conn| limits.check(conn, &access_key)).await?;
     // The body is optional: recipients without a password may POST nothing.
     let data: AccessData = if body.iter().all(u8::is_ascii_whitespace) {
         AccessData::default()
@@ -337,7 +340,7 @@ async fn access_send(
         return Ok(Json(send.to_public_json(creator.as_deref())));
     }
     let mut body = send.to_public_json(creator.as_deref());
-    body["downloadToken"] = json!(auth::issue_send_file_token(&send.uuid));
+    body["downloadToken"] = json!(auth::issue_send_file_token(&state.signing, &send.uuid));
     Ok(Json(body))
 }
 
@@ -345,7 +348,7 @@ async fn download_send_file(
     State(state): State<AppState>,
     Path((access_id, token)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let send_uuid = auth::verify_send_file_token(&token)?;
+    let send_uuid = auth::verify_send_file_token(&state.signing, &token)?;
     let send = state
         .db
         .write(move |conn| {

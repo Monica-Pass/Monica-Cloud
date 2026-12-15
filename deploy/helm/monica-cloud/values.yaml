@@ -1,0 +1,97 @@
+# Default values for the Monica Cloud chart.
+
+image:
+  repository: ghcr.io/monica-pass/monica-cloud
+  # Empty: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+  # Registry credentials, when the image is private.
+  pullSecrets: []
+
+# A single replica with a persistent local blob store is safe by default. Set S3_BUCKET and
+# increase replicaCount only when an S3-compatible object store is configured.
+replicaCount: 1
+
+# Non-secret environment variables of the server (see server/.env.example):
+# DOMAIN, SIGNUPS_ALLOWED, SMTP_HOST, S3_BUCKET, LOG_LEVEL, METRICS_ENABLED=true, ...
+# Metrics are disabled by default; enable only with METRICS_TOKEN and a private scrape path.
+env:
+  METRICS_ENABLED: "false"
+
+# Secret environment variables of the server. `JWT_SECRET` must be the same for every replica
+# and is generated once when left empty. Use it for DATABASE_URL (with its password),
+# S3_SECRET_ACCESS_KEY, SMTP_PASSWORD and similar values.
+secrets: {}
+
+database:
+  # PostgreSQL for the server, as in a multi-replica deployment. Enabled by default; disable
+  # it and set DATABASE_URL in `secrets` to use a managed database.
+  embedded:
+    enabled: true
+    image: postgres:17-alpine
+    username: monica
+    database: monica
+    # Empty: a password is generated once and kept in the release's Secret.
+    password: ""
+    storage:
+      size: 10Gi
+      storageClassName: ""
+    resources: {}
+
+storage:
+  # Set `env.S3_BUCKET` (and S3_ENDPOINT, ...) for object storage. Without a bucket, attachments
+  # live on a `data` volume that every replica needs to share; the chart creates one only when
+  # `persistence.enabled` is true and no S3_BUCKET is configured.
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClassName: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: cloud.example.com
+  tls:
+    # - secretName: monica-cloud-tls
+    #   hosts: [cloud.example.com]
+    []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  readOnlyRootFilesystem: true
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""

@@ -13,6 +13,7 @@ import { ApiError, MonicaClient, encryptSendText } from "../src/lib/client.ts";
 
 const baseUrl = process.env.MONICA_URL ?? "http://127.0.0.1:8000";
 const ITERATIONS = 100_000; // the server minimum keeps the test fast
+const KDF = { ...mc.PBKDF2_DEFAULT, iterations: ITERATIONS };
 const run = Date.now().toString(36);
 const ownerEmail = `owner-${run}@example.com`;
 const memberEmail = `member-${run}@example.com`;
@@ -62,8 +63,8 @@ await step("crypto: chunked blob round trip and tamper detection", async () => {
 });
 
 await step("crypto: KDF is deterministic and email-normalised", async () => {
-  const a = await mc.deriveMasterKeys(" Me@Example.com ", password, ITERATIONS);
-  const b = await mc.deriveMasterKeys("me@example.com", password, ITERATIONS);
+  const a = await mc.deriveMasterKeys(" Me@Example.com ", password, KDF);
+  const b = await mc.deriveMasterKeys("me@example.com", password, KDF);
   assert.equal(a.authHash, b.authHash);
   assert.equal(mc.b64decode(a.authHash).length, 32);
 });
@@ -77,16 +78,19 @@ await step("config is public", async () => {
   const config = await owner.config();
   assert.equal(config.protocolVersion, 1);
   assert.equal(config.kdf, 0);
+  assert.equal(config.features.includes("two-factor-totp"), true);
+  assert.equal(config.features.includes("argon2id-kdf"), true);
+  assert.equal(config.emailEnabled, false);
 });
 
 await step("register owner and member", async () => {
-  await owner.register(ownerEmail, "Owner", password, ITERATIONS);
-  await member.register(memberEmail, "Member", password, ITERATIONS);
-  await expectError(owner.register(ownerEmail, "Again", password, ITERATIONS), 400);
+  await owner.register(ownerEmail, "Owner", password, KDF);
+  await member.register(memberEmail, "Member", password, KDF);
+  await expectError(owner.register(ownerEmail, "Again", password, KDF), 400);
 });
 
 await step("prelogin returns stored KDF and defaults for unknown users", async () => {
-  assert.equal((await owner.prelogin(ownerEmail)).kdfIterations, ITERATIONS);
+  assert.equal((await owner.prelogin(ownerEmail)).iterations, ITERATIONS);
   const unknown = await owner.prelogin(`nobody-${run}@example.com`);
   assert.equal(unknown.kdf, 0);
 });
@@ -101,6 +105,17 @@ await step("login unwraps the account key", async () => {
   await member.login(memberEmail, password, device("member"));
   // Unlocking locally must produce the same key.
   assert.deepEqual((await owner.unlock(password)).raw, ownerKey.raw);
+});
+
+await step("Argon2id accounts derive, register and sign in", async () => {
+  const client = new MonicaClient(baseUrl);
+  const argon2id = { ...mc.ARGON2ID_DEFAULT, iterations: 1, memoryKib: 65_536 };
+  const email = `argon-${run}@example.com`;
+  await client.register(email, "Argon", password, argon2id);
+  assert.deepEqual(await client.prelogin(email), argon2id);
+  const key = await client.login(email, password, device("argon"));
+  assert.equal(key.raw.length, 32);
+  await client.logout();
 });
 
 // Vault ----------------------------------------------------------------------

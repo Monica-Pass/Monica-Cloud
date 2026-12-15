@@ -1,0 +1,17 @@
+{{- if and .Values.storage.persistence.enabled (not (hasKey .Values.env "S3_BUCKET")) }}
+# Only for a single replica with the local blob store. Replicas cannot share it; use S3 instead.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "monica-cloud.fullname" . }}-data
+  labels:
+    {{- include "monica-cloud.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: {{ .Values.storage.persistence.size }}
+  {{- with .Values.storage.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end }}

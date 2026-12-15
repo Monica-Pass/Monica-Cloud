@@ -1,0 +1,47 @@
+# Developer helpers for machines without a Rust toolchain: produces formatting
+# patches and refreshed lock files as artifacts that can be applied locally.
+name: dev tools
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - server/Cargo.toml
+      - webui/package.json
+      - .github/workflows/dev-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tooling:
+    name: fmt patch and lock files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: server
+      - name: Refresh Cargo.lock (latest versions inside the Cargo.toml ranges)
+        working-directory: server
+        run: cargo update
+      - name: Formatting patch
+        working-directory: server
+        run: |
+          cargo fmt --all
+          cd ..
+          git diff --no-color -- server > fmt.patch
+          echo "patch bytes: $(wc -c < fmt.patch)"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: tooling
+          path: |
+            fmt.patch
+            server/Cargo.lock
+          retention-days: 7

@@ -65,6 +65,11 @@ onMounted(load);
         <form class="form-group" @submit.prevent="save">
           <label class="switch-field"><input v-model="settings.signupsAllowed" type="checkbox" /><span>{{ t("admin.signupsAllowed") }}</span></label>
           <label class="switch-field"><input v-model="settings.sendsAllowed" type="checkbox" /><span>{{ t("admin.sendsAllowed") }}</span></label>
+          <label class="switch-field" :title="serverConfig?.emailEnabled ? '' : t('admin.emailVerificationNeedsSmtp')">
+            <input v-model="settings.requireEmailVerification" type="checkbox" :disabled="!serverConfig?.emailEnabled" />
+            <span>{{ t("admin.requireEmailVerification") }}</span>
+          </label>
+          <p v-if="!serverConfig?.emailEnabled" class="muted">{{ t("admin.emailVerificationNeedsSmtp") }}</p>
           <div class="field-pair">
             <label class="field"><span>{{ t("admin.defaultQuota") }}</span><input v-model.number="quotaMb" type="number" min="0" :placeholder="t('send.unlimited')" /></label>
             <label class="field"><span>{{ t("admin.eventRetention") }}</span><input v-model.number="settings.eventRetentionDays" type="number" min="1" /></label>
