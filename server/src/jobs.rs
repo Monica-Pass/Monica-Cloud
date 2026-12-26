@@ -8,7 +8,7 @@ use std::{collections::HashSet, time::Duration};
 use crate::{
     AppState, CONFIG,
     api::purge_expired_sends,
-    db::models::{Attachment, Event, Item, JobLock, RateLimit, Send, ServerSettings, Tombstone},
+    db::models::{Attachment, Device, Event, Item, JobLock, RateLimit, Send, ServerSettings, Tombstone},
     error::ApiResult,
     util::now,
 };

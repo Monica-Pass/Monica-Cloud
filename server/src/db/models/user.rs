@@ -121,7 +121,14 @@ pub struct User {
 }
 
 impl User {
-    pub fn new(email: String, name: String, password_hash: String, kdf: Kdf, akey: String, email_verified: bool) -> Self {
+    pub fn new(
+        email: String,
+        name: String,
+        password_hash: String,
+        kdf: Kdf,
+        akey: String,
+        email_verified: bool,
+    ) -> Self {
         let now = now();
         Self {
             uuid: new_uuid(),

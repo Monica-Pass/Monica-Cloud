@@ -128,8 +128,9 @@ fn html_escape(raw: &str) -> String {
 async fn web_headers(request: Request, next: Next) -> Response {
     let asset = request.uri().path().starts_with("/assets/");
     let mut response = next.run(request).await;
+    let ok = response.status().is_success();
     let headers = response.headers_mut();
-    let cache = if asset && response.status().is_success() {
+    let cache = if asset && ok {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"

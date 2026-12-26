@@ -172,7 +172,9 @@ impl Send {
     /// Sends past their deletion date, or file Sends whose upload never finished before `pending_before`.
     pub fn find_expired(conn: &mut Conn, pending_before: NaiveDateTime) -> ApiResult<Vec<Self>> {
         Ok(sends::table
-            .filter(sends::deletion_at.le(now()).or(sends::uploaded.eq(false).and(sends::created_at.lt(pending_before))))
+            .filter(
+                sends::deletion_at.le(now()).or(sends::uploaded.eq(false).and(sends::created_at.lt(pending_before))),
+            )
             .select(Send::as_select())
             .load(conn)?)
     }
