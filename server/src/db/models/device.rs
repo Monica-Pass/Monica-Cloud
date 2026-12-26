@@ -126,4 +126,9 @@ impl Device {
         diesel::delete(devices::table.filter(devices::user_uuid.eq(user_uuid))).execute(conn)?;
         Ok(())
     }
+
+    /// Remove devices that have not refreshed or signed in since `cutoff`.
+    pub fn purge_idle(conn: &mut Conn, cutoff: NaiveDateTime) -> ApiResult<usize> {
+        Ok(diesel::delete(devices::table.filter(devices::last_seen_at.lt(cutoff))).execute(conn)?)
+    }
 }

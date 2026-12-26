@@ -68,7 +68,8 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
     let tombstone_cutoff = now() - chrono::Duration::days(CONFIG.tombstone_retention_days);
     let trash_cutoff = now() - chrono::Duration::days(CONFIG.trash_retention_days);
     let pending_cutoff = now() - chrono::Duration::hours(24);
-    let (rate_limits, events, tombstones, trashed, trash_blobs, pending, known) = state
+    let device_cutoff = now() - chrono::Duration::days(CONFIG.refresh_token_days);
+    let (rate_limits, events, tombstones, trashed, trash_blobs, pending, devices, known) = state
         .db
         .write(move |conn| {
             let rate_limits = RateLimit::purge_older_than(conn, rate_limit_cutoff)?;
@@ -81,10 +82,11 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
                 (0, Vec::new())
             };
             let pending = Attachment::purge_stale_pending(conn, pending_cutoff)?;
+            let devices = Device::purge_idle(conn, device_cutoff)?;
             let mut blobs = Attachment::all_blob_ids(conn)?;
             blobs.extend(Send::all_blob_ids(conn)?);
             let known: HashSet<String> = blobs.into_iter().collect();
-            Ok((rate_limits, events, tombstones, trashed, trash_blobs, pending, known))
+            Ok((rate_limits, events, tombstones, trashed, trash_blobs, pending, devices, known))
         })
         .await?;
 
@@ -97,9 +99,9 @@ async fn run_once(state: &AppState) -> ApiResult<bool> {
         Ok(n) => tracing::info!("removed {n} unreferenced blobs"),
         Err(e) => tracing::warn!("blob sweep failed: {e}"),
     }
-    if rate_limits + events + tombstones + trashed + stale_uploads > 0 {
+    if rate_limits + events + tombstones + trashed + stale_uploads + devices > 0 {
         tracing::info!(
-            "maintenance: {events} events, {tombstones} tombstones, {trashed} trashed items, {stale_uploads} stale uploads, {rate_limits} expired rate limits removed"
+            "maintenance: {events} events, {tombstones} tombstones, {trashed} trashed items, {stale_uploads} stale uploads, {devices} idle devices, {rate_limits} expired rate limits removed"
         );
     }
 
