@@ -266,6 +266,19 @@ async fn admin_endpoints_require_the_admin_role() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app.get_json("/api/v1/accounts/profile", Some(&member)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // An admin cannot force an owner to sign out.
+    let (status, _) = app
+        .patch_json(&format!("/api/v1/admin/users/{member_id}"), json!({ "enabled": true, "role": "admin" }))
+        .token(&owner)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = app.post_json("/api/v1/auth/token", login("member@example.com", PASSWORD_HASH)).await;
+    let admin = body["accessToken"].as_str().unwrap().to_string();
+    let owner_id =
+        rows.iter().find(|row| row["email"] == "owner@example.com").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, _) = app.post_json(&format!("/api/v1/admin/users/{owner_id}/deauth"), json!({})).token(&admin).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -381,14 +394,15 @@ async fn email_verification_before_sign_in() {
     let (status, body) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": oversized })).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
 
-    // A second request inside the resend pause is throttled; unknown addresses answer the same
-    // way as real ones.
+    // A second request inside the resend pause is silently ignored, so real and unknown
+    // addresses return the same response.
     let (status, _) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": "new@example.com" })).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(status, StatusCode::OK);
     let (status, _) = app.post_json("/api/v1/accounts/email/resend", json!({ "email": "ghost@example.com" })).await;
     assert_eq!(status, StatusCode::OK);
 
     let sent = mailbox.wait_for(1).await;
+    assert_eq!(mailbox.sent.lock().unwrap().len(), 1);
     assert_eq!(sent[0].subject, "Verify your email address for Monica Cloud");
     let token = sent[0].text.split("enter this token:\n\n").nth(1).unwrap().lines().next().unwrap().to_string();
     assert!(token.len() >= 40);
