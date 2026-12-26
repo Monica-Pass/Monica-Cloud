@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
-import { en } from "./en";
-import { zhCN } from "./zh-CN";
+import { readStorage, writeStorage } from "../lib/storage.ts";
+import { en } from "./en.ts";
+import { zhCN } from "./zh-CN.ts";
 
 export type Locale = "en" | "zh-CN";
 export type MessageKey = keyof typeof en;
@@ -23,8 +24,8 @@ export const languageLabel = computed(() => ({
 
 export function setLocale(value: Locale) {
   locale.value = value;
-  localStorage.setItem(storageKey, value);
-  document.documentElement.lang = value;
+  writeStorage("local", storageKey, value);
+  if (typeof document !== "undefined") document.documentElement.lang = value;
 }
 
 export function t(key: MessageKey, params: Record<string, string | number> = {}) {
@@ -33,8 +34,8 @@ export function t(key: MessageKey, params: Record<string, string | number> = {})
 }
 
 function readLocale(): Locale {
-  const stored = localStorage.getItem(storageKey);
+  const stored = readStorage("local", storageKey);
   return stored === "en" || stored === "zh-CN" ? stored : defaultLocale;
 }
 
-document.documentElement.lang = locale.value;
+if (typeof document !== "undefined") document.documentElement.lang = locale.value;

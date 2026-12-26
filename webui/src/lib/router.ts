@@ -14,9 +14,17 @@ export type Route =
   | { name: "receive"; accessId: string; key: string }
   | { name: "verify-email"; token?: string };
 
+function decode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part; // a malformed escape in a pasted link must not crash the app
+  }
+}
+
 export function parseRoute(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const parts = path.split("/").filter(Boolean).map(decode);
   switch (parts[0]) {
     case "verify-email":
       return { name: "verify-email", token: new URLSearchParams(query).get("token") ?? undefined };

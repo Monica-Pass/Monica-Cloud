@@ -8,7 +8,17 @@ import { t, type MessageKey } from "../i18n";
 import type { AccountStats, Profile } from "../lib/client";
 import * as mc from "../lib/crypto";
 import { formatBytes, formatDateTime } from "../lib/format";
-import { client, endSession, serverConfig, setVaultTimeout, userKey, vaultTimeout, timeoutOptions } from "../lib/session";
+import {
+  changeEmail as changeAccountEmail,
+  changeMasterPassword,
+  client,
+  deleteAccount as deleteOwnAccount,
+  serverConfig,
+  setVaultTimeout,
+  timeoutOptions,
+  updateAccountName,
+  vaultTimeout
+} from "../lib/session";
 import { confirm, copy, errorMessage, toast, toastError } from "../lib/ui";
 
 const profile = ref<Profile | null>(null);
@@ -31,6 +41,8 @@ async function load() {
 async function saveName() {
   try {
     profile.value = await client.updateProfile(name.value);
+    name.value = profile.value.name;
+    updateAccountName(profile.value.name);
     toast(t("settings.saved"));
   } catch (e) {
     toastError(e);
@@ -47,13 +59,13 @@ const busy = ref(false);
 
 async function changePassword() {
   passwordError.value = "";
+  if (!current.value) return (passwordError.value = t("settings.currentRequired"));
   if (next.value.length < 12) return (passwordError.value = t("auth.errorShort"));
   if (next.value !== repeat.value) return (passwordError.value = t("auth.errorMismatch"));
   if (!(await confirm(t("settings.changePassword"), t("settings.changePasswordConfirm"), { confirmLabel: t("settings.changePassword") }))) return;
   busy.value = true;
   try {
-    await client.changePassword(current.value, next.value, userKey.value!, kdfValue.value);
-    endSession();
+    await changeMasterPassword(current.value, next.value, kdfValue.value);
     toast(t("settings.passwordChanged"));
   } catch (e) {
     passwordError.value = errorMessage(e);
@@ -67,8 +79,7 @@ async function deleteAccount() {
   if (!deletePassword.value) return;
   if (!(await confirm(t("settings.deleteTitle"), t("settings.deleteBody"), { danger: true, confirmLabel: t("settings.deleteAccount") }))) return;
   try {
-    await client.deleteAccount(deletePassword.value);
-    endSession();
+    await deleteOwnAccount(deletePassword.value);
   } catch (e) {
     toastError(e);
   } finally {
@@ -132,8 +143,7 @@ async function changeEmail() {
   if (!(await confirm(t("settings.changeEmail"), t("settings.changeEmailConfirm"), { confirmLabel: t("settings.changeEmail") }))) return;
   emailBusy.value = true;
   try {
-    await client.changeEmail(emailPassword.value, newEmail.value.trim(), userKey.value!, emailTwoFactorToken.value || undefined);
-    endSession();
+    await changeAccountEmail(emailPassword.value, newEmail.value.trim(), emailTwoFactorToken.value || undefined);
     toast(t("settings.emailChanged"));
   } catch (e) {
     emailError.value = errorMessage(e);
