@@ -346,6 +346,9 @@ mod tests {
         assert_eq!(client_ip(Some(proxy), &headers, Some("x-forwarded-for"), &trusted), Some(real));
         assert_eq!(client_ip(Some(stranger), &headers, Some("x-forwarded-for"), &trusted), Some(stranger));
         assert_eq!(client_ip(Some(proxy), &headers, None, &trusted), Some(proxy));
-        assert_eq!(client_ip(Some(stranger), &headers, Some("x-forwarded-for"), &TrustedProxies::Any), Some(real));
+        assert_eq!(
+            client_ip(Some(stranger), &headers, Some("x-forwarded-for"), &TrustedProxies::Any),
+            Some("1.2.3.4".parse().unwrap())
+        );
     }
 }
