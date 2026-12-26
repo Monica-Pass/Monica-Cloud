@@ -54,13 +54,12 @@ async fn put_profile(State(state): State<AppState>, auth: Auth, ApiJson(data): A
     if name.chars().count() > 100 {
         err!(BadRequest, "name is too long");
     }
+    let uuid = auth.user.uuid;
     let user = state
         .db
         .write(move |conn| {
-            let mut user = auth.user;
-            user.name = name;
-            user.save(conn)?;
-            Ok(user)
+            User::set_name(conn, &uuid, &name)?;
+            User::find(conn, &uuid)?.ok_or_else(|| Error::Unauthorized("account no longer exists".into()))
         })
         .await?;
     Ok(Json(user.profile_json()))
@@ -79,11 +78,9 @@ struct PasswordData {
     kdf_parallelism: Option<i32>,
 }
 
-/// Verify the caller's current authHash off the async runtime.
+/// Verify the caller's current authHash using the bounded Argon2id pool.
 async fn verify_current(user: &User, auth_hash: String) -> ApiResult<()> {
-    let phc = user.password_hash.clone();
-    let ok = tokio::task::spawn_blocking(move || crypto::verify_password(&auth_hash, &phc)).await?;
-    if !ok {
+    if !crypto::verify_secret(auth_hash, user.password_hash.clone()).await? {
         err!(BadRequest, "master password is incorrect");
     }
     Ok(())
@@ -126,11 +123,12 @@ async fn change_password(
         err!(BadRequest, "newProtectedUserKey is not a v1 EncString");
     }
     let authenticated_stamp = auth.user.security_stamp.clone();
+    let authenticated_hash = auth.user.password_hash.clone();
     verify_current(&auth.user, data.auth_hash).await?;
 
-    let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
+    let new_hash = crypto::hash_secret(data.new_auth_hash).await?;
     let Auth {
-        user,
+        user: verified,
         ip,
         device_name,
         ..
@@ -138,12 +136,11 @@ async fn change_password(
     state
         .db
         .write(move |conn| {
-            let current =
-                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
-            if current.security_stamp != authenticated_stamp {
+            let mut user =
+                User::find(conn, &verified.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if user.security_stamp != authenticated_stamp || user.password_hash != authenticated_hash {
                 err!(Unauthorized, "account changed during password change; please try again");
             }
-            let mut user = user;
             user.password_hash = new_hash;
             user.akey = data.new_protected_user_key;
             user.kdf_type = kdf.kdf_type;
@@ -199,7 +196,7 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     if !is_enc_string(&data.new_protected_user_key, 512) {
         err!(BadRequest, "newProtectedUserKey is not a v1 EncString");
     }
-    let new_hash = tokio::task::spawn_blocking(move || crypto::hash_password(&data.new_auth_hash)).await?;
+    let new_hash = crypto::hash_secret(data.new_auth_hash).await?;
 
     let verification_token = verification_required(state.mailer.clone()).then(crypto::random_token::<32>);
     let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
@@ -207,26 +204,25 @@ async fn change_email(State(state): State<AppState>, auth: Auth, ApiJson(data): 
     let authenticated_stamp = auth.user.security_stamp.clone();
     let authenticated_totp = auth.user.totp_secret.clone();
     let Auth {
-        user,
+        user: verified,
         ip,
         device_name,
         ..
     } = auth;
-    let old_email = user.email.clone();
+    let old_email = verified.email.clone();
     // The closure below takes ownership; the notices sent afterwards need the address too.
     let previous_email = old_email.clone();
     let user = state
         .db
         .write(move |conn| {
-            let current =
-                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
-            if current.security_stamp != authenticated_stamp || current.totp_secret != authenticated_totp {
+            let mut user =
+                User::find(conn, &verified.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if user.security_stamp != authenticated_stamp || user.totp_secret != authenticated_totp {
                 err!(Unauthorized, "account changed during email change; please try again");
             }
             if new_email != user.email && User::find_by_email(conn, &new_email)?.is_some() {
                 err!(BadRequest, "an account with this email already exists");
             }
-            let mut user = user;
             user.email = new_email;
             user.password_hash = new_hash;
             user.akey = data.new_protected_user_key;
@@ -383,7 +379,7 @@ async fn enable_two_factor(
     }
     let sealed = state.signing.seal(&secret);
     let Auth {
-        mut user,
+        user: verified,
         ip,
         device_name,
         ..
@@ -391,9 +387,9 @@ async fn enable_two_factor(
     let user = state
         .db
         .write(move |conn| {
-            let current =
-                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
-            if current.security_stamp != authenticated_stamp || current.two_factor_enabled() {
+            let mut user =
+                User::find(conn, &verified.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if user.security_stamp != authenticated_stamp || user.two_factor_enabled() {
                 err!(Unauthorized, "account changed during two-factor setup; please try again");
             }
             user.totp_secret = Some(sealed);
@@ -430,7 +426,7 @@ async fn disable_two_factor(
         return Err(Error::BadRequest("the code does not match; check the device clock".into()));
     }
     let Auth {
-        mut user,
+        user: verified,
         ip,
         device_name,
         ..
@@ -438,9 +434,9 @@ async fn disable_two_factor(
     let user = state
         .db
         .write(move |conn| {
-            let current =
-                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
-            if current.security_stamp != authenticated_stamp || current.totp_secret != sealed_secret {
+            let mut user =
+                User::find(conn, &verified.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if user.security_stamp != authenticated_stamp || user.totp_secret != sealed_secret {
                 err!(Unauthorized, "account changed during two-factor change; please try again");
             }
             user.totp_secret = None;
@@ -468,16 +464,16 @@ async fn delete_account(State(state): State<AppState>, auth: Auth, ApiJson(data)
     let authenticated_stamp = auth.user.security_stamp.clone();
     verify_current(&auth.user, data.auth_hash).await?;
     let Auth {
-        user,
+        user: verified,
         ip,
         ..
     } = auth;
     let blobs = state
         .db
         .write(move |conn| {
-            let current =
-                User::find(conn, &user.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
-            if current.security_stamp != authenticated_stamp {
+            let user =
+                User::find(conn, &verified.uuid)?.ok_or(Error::Unauthorized("account no longer exists".into()))?;
+            if user.security_stamp != authenticated_stamp {
                 err!(Unauthorized, "account changed during deletion; please try again");
             }
             if user.role == ROLE_OWNER && User::count_owners(conn)? == 1 && User::count(conn)? > 1 {

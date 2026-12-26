@@ -25,9 +25,11 @@ pub fn routes() -> Router<AppState> {
     let router = Router::new().route("/alive", get(alive)).route("/ready", get(ready)).route("/metrics", get(metrics));
     let index = CONFIG.web_vault_folder.join("index.html");
     if CONFIG.web_vault_enabled && index.exists() {
-        // Unknown paths fall back to index.html so client-side routes work on reload.
+        // Build assets are served without SPA fallback so missing files return 404 instead of
+        // caching index.html as immutable. Unknown SPA routes fall back to index.html.
+        let assets = ServeDir::new(CONFIG.web_vault_folder.join("assets"));
         let spa = ServeDir::new(&CONFIG.web_vault_folder).fallback(ServeFile::new(index));
-        router.fallback_service(spa).layer(middleware::from_fn(web_headers))
+        router.nest_service("/assets", assets).fallback_service(spa).layer(middleware::from_fn(web_headers))
     } else {
         router.fallback(missing_web_vault)
     }
@@ -124,10 +126,11 @@ fn html_escape(raw: &str) -> String {
 
 /// Hashed build assets are immutable; everything else (index.html) must revalidate.
 async fn web_headers(request: Request, next: Next) -> Response {
-    let immutable = request.uri().path().starts_with("/assets/");
+    let asset = request.uri().path().starts_with("/assets/");
     let mut response = next.run(request).await;
+    let ok = response.status().is_success();
     let headers = response.headers_mut();
-    let cache = if immutable {
+    let cache = if asset && ok {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"

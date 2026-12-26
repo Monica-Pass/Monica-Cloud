@@ -5,6 +5,8 @@
 //! Checks run inside a write transaction; writers are serialised, so the
 //! read-modify-write below cannot race.
 
+use std::net::IpAddr;
+
 use crate::{
     crypto,
     db::{Conn, models::RateLimit},
@@ -45,9 +47,22 @@ pub fn account_key(email: &str) -> String {
     account_key_for("login", email)
 }
 
-/// Key for attempts from one client IP.
+/// Key for attempts from one client IP (IPv6 addresses share a `/64` bucket).
 pub fn ip_key(purpose: &str, ip: &str) -> String {
-    format!("{purpose}-ip:{ip}")
+    format!("{purpose}-ip:{}", bucket(ip))
+}
+
+/// The bucket an address counts against. One IPv6 subscriber usually gets a whole /64 and can
+/// use any address in it, so IPv6 is limited per /64 network instead of per address.
+fn bucket(ip: &str) -> String {
+    match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(v4) => v4.to_string(),
+        Err(_) => ip.to_string(),
+    }
 }
 
 pub fn check(conn: &mut Conn, key: &str, per_minute: u32) -> ApiResult<()> {
@@ -81,5 +96,8 @@ mod tests {
         assert!(!account.contains('@'));
         assert_eq!(account_key("Me@Example.com"), account);
         assert_ne!(ip_key("login", "10.0.0.1"), ip_key("register", "10.0.0.1"));
+        assert_eq!(ip_key("login", "2001:db8:1:2::1"), ip_key("login", "2001:db8:1:2:ffff::9"));
+        assert_ne!(ip_key("login", "2001:db8:1:2::1"), ip_key("login", "2001:db8:1:3::1"));
+        assert_eq!(ip_key("login", "::ffff:198.51.100.1"), ip_key("login", "198.51.100.1"));
     }
 }

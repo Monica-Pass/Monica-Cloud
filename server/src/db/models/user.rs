@@ -6,7 +6,6 @@ pub use crate::config::KDF_ARGON2ID;
 
 use crate::{
     config::{KDF_ITERATIONS_MAX, KDF_ITERATIONS_MIN, KDF_PBKDF2},
-    crypto,
     db::{
         Conn,
         schema::{attachments, sends, users},
@@ -122,7 +121,14 @@ pub struct User {
 }
 
 impl User {
-    pub fn new(email: String, name: String, auth_hash: &str, kdf: Kdf, akey: String, email_verified: bool) -> Self {
+    pub fn new(
+        email: String,
+        name: String,
+        password_hash: String,
+        kdf: Kdf,
+        akey: String,
+        email_verified: bool,
+    ) -> Self {
         let now = now();
         Self {
             uuid: new_uuid(),
@@ -130,7 +136,7 @@ impl User {
             name,
             role: ROLE_USER.into(),
             enabled: true,
-            password_hash: crypto::hash_password(auth_hash),
+            password_hash,
             kdf_type: kdf.kdf_type,
             kdf_iterations: kdf.iterations,
             kdf_memory: kdf.memory_kib,
@@ -164,10 +170,6 @@ impl User {
 
     pub fn two_factor_enabled(&self) -> bool {
         self.totp_secret.is_some()
-    }
-
-    pub fn check_auth_hash(&self, auth_hash: &str) -> bool {
-        crypto::verify_password(auth_hash, &self.password_hash)
     }
 
     /// Invalidates every access token issued so far.
@@ -204,9 +206,26 @@ impl User {
         Ok(())
     }
 
+    /// Writes the whole row. Only call with a row loaded inside the current write transaction,
+    /// otherwise concurrent updates to other columns would be rolled back.
     pub fn save(&mut self, conn: &mut Conn) -> ApiResult<()> {
         self.updated_at = now();
         diesel::update(users::table.find(&self.uuid)).set(&*self).execute(conn)?;
+        Ok(())
+    }
+
+    pub fn touch_login(conn: &mut Conn, uuid: &str) -> ApiResult<()> {
+        let ts = now();
+        diesel::update(users::table.find(uuid))
+            .set((users::last_login_at.eq(Some(ts)), users::updated_at.eq(ts)))
+            .execute(conn)?;
+        Ok(())
+    }
+
+    pub fn set_name(conn: &mut Conn, uuid: &str, name: &str) -> ApiResult<()> {
+        diesel::update(users::table.find(uuid))
+            .set((users::name.eq(name), users::updated_at.eq(now())))
+            .execute(conn)?;
         Ok(())
     }
 
