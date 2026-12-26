@@ -130,21 +130,34 @@ async fn register(
         err!(BadRequest, "protectedUserKey is not a v1 EncString");
     }
 
+    // Reject closed signups, disallowed domains and duplicate emails before burning Argon2id CPU.
+    {
+        let email = email.clone();
+        state
+            .db
+            .run(move |conn| {
+                let existing = User::count(conn)?;
+                check_signup_allowed(existing, &email)?;
+                if User::find_by_email(conn, &email)?.is_some() {
+                    err!(BadRequest, "an account with this email already exists");
+                }
+                Ok(())
+            })
+            .await?;
+    }
+
     // Servers that can send mail hold the account back until the address is confirmed.
     let verification_token = verification_required(state.mailer.clone()).then(crypto::random_token::<32>);
     let verification_hash = verification_token.as_ref().map(|token| crypto::sha256_hex(token.as_bytes()));
     let email_verified = verification_hash.is_none();
-    let user = tokio::task::spawn_blocking(move || {
-        let mut user = User::new(email, name, &data.auth_hash, kdf, data.protected_user_key, email_verified);
-        user.email_verification_hash = verification_hash;
-        user.email_verification_sent_at = if email_verified {
-            None
-        } else {
-            Some(now())
-        };
-        user
-    })
-    .await?;
+    let password_hash = crypto::hash_secret(data.auth_hash).await?;
+    let mut user = User::new(email, name, password_hash, kdf, data.protected_user_key, email_verified);
+    user.email_verification_hash = verification_hash;
+    user.email_verification_sent_at = if email_verified {
+        None
+    } else {
+        Some(now())
+    };
 
     let user = state
         .db
@@ -154,16 +167,7 @@ async fn register(
             if existing == 0 {
                 user.role = ROLE_OWNER.into();
             } else {
-                let settings = RuntimeSettings::current();
-                if !settings.signups_allowed {
-                    err!(Forbidden, "registration is disabled on this server");
-                }
-                let domain = user.email.rsplit('@').next().unwrap_or_default();
-                if !CONFIG.signups_domains_whitelist.is_empty()
-                    && !CONFIG.signups_domains_whitelist.iter().any(|d| d == domain)
-                {
-                    err!(Forbidden, "this email domain is not allowed to register");
-                }
+                check_signup_allowed(existing, &user.email)?;
             }
             if User::find_by_email(conn, &user.email)?.is_some() {
                 err!(BadRequest, "an account with this email already exists");
@@ -259,21 +263,21 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
     }
     let app_version = device.app_version.unwrap_or_default().chars().take(64).collect::<String>();
 
-    // Password hashing runs on the blocking pool, outside the short write transaction.
-    let user = state
-        .db
-        .run(move |conn| {
-            let user = User::find_by_email(conn, &email)?;
-            match user {
-                Some(user) if user.check_auth_hash(&auth_hash) => Ok(user),
-                Some(_) => err!(Unauthorized, "invalid email or master password"),
-                None => {
-                    crypto::dummy_verify();
-                    err!(Unauthorized, "invalid email or master password")
-                }
+    // Release the pooled DB connection before running Argon2id so concurrent logins do not
+    // exhaust the database pool.
+    let found = state.db.run(move |conn| User::find_by_email(conn, &email)).await?;
+    let user = match found {
+        Some(user) => {
+            if !crypto::verify_secret(auth_hash, user.password_hash.clone()).await? {
+                err!(Unauthorized, "invalid email or master password");
             }
-        })
-        .await?;
+            user
+        }
+        None => {
+            crypto::dummy_verify().await?;
+            err!(Unauthorized, "invalid email or master password");
+        }
+    };
     if !user.enabled {
         err!(Forbidden, "account is disabled");
     }
@@ -310,6 +314,7 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
                     return Err(Error::EmailNotVerified);
                 }
                 if user.security_stamp != authenticated_user.security_stamp
+                    || user.password_hash != authenticated_user.password_hash
                     || user.totp_secret != authenticated_user.totp_secret
                 {
                     err!(Unauthorized, "account changed during login; please try again");
@@ -329,9 +334,7 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
                 let refresh_token = device.rotate_refresh_token();
                 device.upsert(conn)?;
 
-                let mut user = user;
-                user.last_login_at = Some(now());
-                user.save(conn)?;
+                User::touch_login(conn, &user.uuid)?;
                 Event::new(Some(&user.uuid), &user.email, "auth.login", &device.uuid, &ip)
                     .device(&device.name)
                     .insert(conn)?;
@@ -348,6 +351,21 @@ async fn password_grant(state: AppState, ip: String, data: TokenData) -> JsonRes
 
 fn unix_now() -> u64 {
     chrono::Utc::now().timestamp().max(0) as u64
+}
+
+fn check_signup_allowed(existing_users: i64, email: &str) -> Result<(), Error> {
+    if existing_users == 0 {
+        return Ok(());
+    }
+    let settings = RuntimeSettings::current();
+    if !settings.signups_allowed {
+        err!(Forbidden, "registration is disabled on this server");
+    }
+    let domain = email.rsplit('@').next().unwrap_or_default();
+    if !CONFIG.signups_domains_whitelist.is_empty() && !CONFIG.signups_domains_whitelist.iter().any(|d| d == domain) {
+        err!(Forbidden, "this email domain is not allowed to register");
+    }
+    Ok(())
 }
 
 async fn refresh_grant(state: AppState, ip: String, data: TokenData) -> JsonResult {

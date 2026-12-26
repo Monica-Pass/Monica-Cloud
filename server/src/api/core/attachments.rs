@@ -116,7 +116,7 @@ async fn upload_attachment(
 
     state.storage.store(&attachment.blob_id, body, attachment.size).await?;
 
-    let item = state
+    let result = state
         .db
         .write(move |conn| {
             let (mut item, attachment) = find_owned(conn, &ids.0, &ids.1, &auth.user.uuid)?;
@@ -128,8 +128,11 @@ async fn upload_attachment(
                 .insert(conn)?;
             item.to_json_full(conn)
         })
-        .await?;
-    Ok(Json(item))
+        .await;
+    if matches!(result, Err(Error::NotFound(_))) {
+        state.storage.delete(&attachment.blob_id).await;
+    }
+    Ok(Json(result?))
 }
 
 async fn download_attachment(

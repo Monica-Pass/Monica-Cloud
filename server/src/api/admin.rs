@@ -134,6 +134,9 @@ async fn deauth_user(State(state): State<AppState>, AdminAuth(admin): AdminAuth,
         .db
         .write(move |conn| {
             let mut user = find_user(conn, &id)?;
+            if user.role == ROLE_OWNER && admin.user.role != ROLE_OWNER {
+                err!(Forbidden, "only owners can sign out an owner account");
+            }
             user.rotate_security_stamp();
             user.save(conn)?;
             Device::delete_all_for_user(conn, &user.uuid)?;
@@ -241,9 +244,6 @@ async fn put_settings(
     }
     if settings.event_retention_days > 3650 {
         err!(BadRequest, "eventRetentionDays cannot exceed 3650");
-    }
-    if !CONFIG.smtp.is_some() && settings.require_email_verification {
-        err!(BadRequest, "requireEmailVerification needs SMTP_HOST");
     }
     let stored = settings.clone();
     state
