@@ -45,8 +45,8 @@ impl SmtpMailer {
         let builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host).port(config.port);
         let builder = match config.security {
             SmtpSecurity::None => builder.tls(Tls::None),
-            SmtpSecurity::StartTls => builder.tls(Tls::Opportunistic(tls_parameters()?)),
-            SmtpSecurity::Tls => builder.tls(Tls::Required(tls_parameters()?)),
+            SmtpSecurity::StartTls => builder.tls(Tls::Required(tls_parameters()?)),
+            SmtpSecurity::Tls => builder.tls(Tls::Wrapper(tls_parameters()?)),
         };
         let builder = match config.username.is_empty() {
             true => builder,
@@ -90,7 +90,7 @@ pub fn spawn(mailer: Option<Arc<dyn Mailer>>, email: OutgoingEmail) {
     };
     tokio::spawn(async move {
         if let Err(e) = mailer.send(&email).await {
-            tracing::warn!("could not send email to {}: {e}", email.to);
+            tracing::warn!("could not send transactional email: {e}");
         }
     });
 }

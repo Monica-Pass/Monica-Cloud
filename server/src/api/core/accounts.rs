@@ -330,7 +330,7 @@ async fn resend_verification(
             }
             let sent = user.email_verification_sent_at.unwrap_or_default();
             if now() - sent < chrono::Duration::seconds(RESEND_SECONDS) {
-                err!(RateLimited);
+                return Ok(None);
             }
             user.email_verification_hash = Some(hash);
             user.email_verification_sent_at = Some(now());
